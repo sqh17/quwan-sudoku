@@ -4,7 +4,7 @@
  * 小游戏不引入图片图集，图标全部由路径绘制，保证任意 DPR 清晰。
  */
 
-import type { Ctx } from './draw';
+import { roundRectPath, type Ctx } from './draw';
 
 export type IconName =
   | 'back'
@@ -20,7 +20,12 @@ export type IconName =
   | 'trophy'
   | 'spark'
   | 'grid'
-  | 'close';
+  | 'close'
+  | 'settings'
+  | 'sound'
+  | 'mute'
+  | 'vibration'
+  | 'lock';
 
 export function drawIcon(
   ctx: Ctx,
@@ -192,6 +197,81 @@ export function drawIcon(
       ctx.moveTo(cx + s * 0.28, cy - s * 0.28);
       ctx.lineTo(cx - s * 0.28, cy + s * 0.28);
       ctx.stroke();
+      break;
+    case 'settings':
+      ctx.beginPath();
+      ctx.arc(cx, cy, s * 0.24, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(cx, cy, s * 0.08, 0, Math.PI * 2);
+      ctx.fill();
+      for (let i = 0; i < 8; i++) {
+        const a = (Math.PI * 2 * i) / 8;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(a) * s * 0.31, cy + Math.sin(a) * s * 0.31);
+        ctx.lineTo(cx + Math.cos(a) * s * 0.43, cy + Math.sin(a) * s * 0.43);
+        ctx.stroke();
+      }
+      break;
+    case 'sound':
+      ctx.beginPath();
+      ctx.moveTo(cx - s * 0.38, cy - s * 0.12);
+      ctx.lineTo(cx - s * 0.2, cy - s * 0.12);
+      ctx.lineTo(cx + s * 0.02, cy - s * 0.32);
+      ctx.lineTo(cx + s * 0.02, cy + s * 0.32);
+      ctx.lineTo(cx - s * 0.2, cy + s * 0.12);
+      ctx.lineTo(cx - s * 0.38, cy + s * 0.12);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(cx + s * 0.05, cy, s * 0.22, -0.8, 0.8);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(cx + s * 0.05, cy, s * 0.36, -0.7, 0.7);
+      ctx.stroke();
+      break;
+    case 'mute':
+      ctx.beginPath();
+      ctx.moveTo(cx - s * 0.38, cy - s * 0.12);
+      ctx.lineTo(cx - s * 0.2, cy - s * 0.12);
+      ctx.lineTo(cx + s * 0.02, cy - s * 0.32);
+      ctx.lineTo(cx + s * 0.02, cy + s * 0.32);
+      ctx.lineTo(cx - s * 0.2, cy + s * 0.12);
+      ctx.lineTo(cx - s * 0.38, cy + s * 0.12);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(cx + s * 0.18, cy - s * 0.2);
+      ctx.lineTo(cx + s * 0.4, cy + s * 0.2);
+      ctx.moveTo(cx + s * 0.4, cy - s * 0.2);
+      ctx.lineTo(cx + s * 0.18, cy + s * 0.2);
+      ctx.stroke();
+      break;
+    case 'vibration':
+      roundRectPath(ctx, cx - s * 0.2, cy - s * 0.38, s * 0.36, s * 0.76, s * 0.06);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(cx - s * 0.4, cy - s * 0.16);
+      ctx.lineTo(cx - s * 0.48, cy - s * 0.08);
+      ctx.moveTo(cx - s * 0.46, cy + s * 0.02);
+      ctx.lineTo(cx - s * 0.36, cy + s * 0.1);
+      ctx.moveTo(cx + s * 0.36, cy - s * 0.16);
+      ctx.lineTo(cx + s * 0.46, cy - s * 0.08);
+      ctx.moveTo(cx + s * 0.4, cy + s * 0.02);
+      ctx.lineTo(cx + s * 0.5, cy + s * 0.1);
+      ctx.stroke();
+      break;
+    case 'lock':
+      ctx.beginPath();
+      ctx.arc(cx, cy - s * 0.12, s * 0.22, Math.PI, 0);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(cx - s * 0.22, cy - s * 0.12);
+      ctx.lineTo(cx - s * 0.22, cy + s * 0.02);
+      ctx.moveTo(cx + s * 0.22, cy - s * 0.12);
+      ctx.lineTo(cx + s * 0.22, cy + s * 0.02);
+      ctx.stroke();
+      roundBar(ctx, cx - s * 0.3, cy + s * 0.02, s * 0.6, s * 0.38, s * 0.06);
       break;
   }
 

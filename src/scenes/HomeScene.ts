@@ -25,12 +25,13 @@ import { Scene, type SceneContext } from './Scene';
 import type { LevelBank } from '../managers/LevelBank';
 import { levelsOf } from '../managers/LevelBank';
 import type { Difficulty, UserProfile } from '../managers/Storage';
-import { countCleared, loadBoard, loadProfile } from '../managers/Storage';
+import { countCleared, loadBoard, loadProfile, saveProfile } from '../managers/Storage';
 import { getEntryProgress } from '../managers/EntryPlan';
 import { clear, drawText, fillCircle, fillRoundRect, measureText } from '../ui/draw';
 import { drawButton, drawCard, onColor, withAlpha } from '../ui/components';
 import { drawIcon } from '../ui/icons';
-import { getTheme } from '../ui/theme';
+import { SettingsModal, type SettingsAction } from '../ui/SettingsModal';
+import { getTheme, type ThemeId } from '../ui/theme';
 import { RADIUS, FONT, SPACING } from '../utils/layout';
 import { formatTime, todayStr } from '../utils/time';
 import { IS_DEV } from '../utils/platform';
@@ -40,10 +41,11 @@ export interface HomePayload {
   onStartNew: (d: Difficulty) => void;
   onContinue: (d: Difficulty) => void;
   onDaily: () => void;
+  onUnlockTheme: (theme: ThemeId) => Promise<boolean>;
 }
 
 interface HitArea {
-  kind: 'tab' | 'daily' | 'continue' | 'start';
+  kind: 'tab' | 'daily' | 'continue' | 'start' | 'settings';
   difficulty?: Difficulty;
   rect: { x: number; y: number; w: number; h: number };
 }
@@ -71,6 +73,7 @@ export class HomeScene extends Scene {
   private activeTab: Difficulty = 'EASY';
   private hits: HitArea[] = [];
   private payload: HomePayload | null = null;
+  private settingsModal = new SettingsModal();
 
   constructor(ctx: SceneContext) {
     super('HOME', ctx);
@@ -113,6 +116,10 @@ export class HomeScene extends Scene {
       baseline: 'middle',
     });
 
+    const settingsRect = { x: screenW - 56, y: markY + 2, w: 44, h: 44 };
+    drawIcon(ctx, 'settings', settingsRect.x + 22, settingsRect.y + 22, 20, withAlpha(theme.textGiven, 0.68));
+    this.hits.push({ kind: 'settings', rect: settingsRect });
+
     if (IS_DEV) {
       const devLabel = entryProgress
         ? entryProgress.tutorialDone
@@ -121,8 +128,8 @@ export class HomeScene extends Scene {
         : 'DEV';
       const badgeW = Math.max(52, Math.ceil(measureText(ctx, devLabel, 10, 'bold')) + 16);
       const badgeX = screenW - 24 - badgeW;
-      fillRoundRect(ctx, badgeX, markY + 9, badgeW, 22, 11, withAlpha(accent, 0.13));
-      drawText(ctx, devLabel, badgeX + badgeW / 2, markY + 20, {
+      fillRoundRect(ctx, badgeX, markY + 42, badgeW, 20, 10, withAlpha(accent, 0.13));
+      drawText(ctx, devLabel, badgeX + badgeW / 2, markY + 52, {
         size: 10,
         color: accent,
         weight: 'bold',
@@ -333,9 +340,16 @@ export class HomeScene extends Scene {
       radius: RADIUS.md,
     });
     this.hits.push({ kind: 'start', difficulty: d, rect: btnRect });
+
+    if (this.settingsModal.isVisible) this.settingsModal.draw(ctx, layout, theme);
   }
 
   onTouchStart(x: number, y: number): boolean {
+    if (this.settingsModal.isVisible) {
+      const action = this.settingsModal.hitTest(x, y);
+      if (action) this.handleSettings(action);
+      return true;
+    }
     // 逆序遍历，后画的在上层
     for (let i = this.hits.length - 1; i >= 0; i--) {
       const h = this.hits[i];
@@ -348,6 +362,7 @@ export class HomeScene extends Scene {
   }
 
   private handle(h: HitArea): void {
+    this.ctx.audio.play('tap');
     switch (h.kind) {
       case 'tab':
         if (h.difficulty && h.difficulty !== this.activeTab) {
@@ -364,6 +379,60 @@ export class HomeScene extends Scene {
       case 'start':
         if (h.difficulty) this.payload?.onStartNew(h.difficulty);
         break;
+      case 'settings':
+        if (this.profile) {
+          this.settingsModal.show(this.profile);
+          this.ctx.markDirty();
+        }
+        break;
     }
+  }
+
+  private handleSettings(action: SettingsAction): void {
+    const profile = this.profile;
+    if (!profile) return;
+    this.ctx.audio.play('tap');
+
+    switch (action.type) {
+      case 'close':
+        this.settingsModal.hide();
+        break;
+      case 'toggleSound':
+        profile.soundOn = !profile.soundOn;
+        saveProfile(profile);
+        this.ctx.audio.setSoundEnabled(profile.soundOn);
+        if (profile.soundOn) this.ctx.audio.play('tap');
+        this.settingsModal.updateProfile(profile);
+        break;
+      case 'toggleVibrate':
+        profile.vibrateOn = !profile.vibrateOn;
+        saveProfile(profile);
+        this.ctx.audio.setVibrationEnabled(profile.vibrateOn);
+        if (profile.vibrateOn) this.ctx.audio.vibrate('light');
+        this.settingsModal.updateProfile(profile);
+        break;
+      case 'theme':
+        if (profile.unlockedThemes.includes(action.theme)) {
+          profile.currentTheme = action.theme;
+          saveProfile(profile);
+          this.settingsModal.updateProfile(profile);
+        } else {
+          void this.unlockTheme(action.theme);
+        }
+        break;
+    }
+    this.ctx.markDirty();
+  }
+
+  private async unlockTheme(theme: ThemeId): Promise<void> {
+    if (!this.payload) return;
+    const unlocked = await this.payload.onUnlockTheme(theme);
+    if (!unlocked) return;
+    const profile = loadProfile();
+    profile.currentTheme = theme;
+    saveProfile(profile);
+    this.profile = profile;
+    this.settingsModal.updateProfile(profile);
+    this.ctx.markDirty();
   }
 }

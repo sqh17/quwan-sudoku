@@ -15,7 +15,9 @@
 - 已完成：**9×9 垂直切片核心玩法**——棋盘模型、输入判定、计时、存档/续玩、通关、Python 技巧链移植、每日挑战映射、广告封装（Mock 模式）。
 - 已完成：**入门教学线**——固定 4×4 20 道 L1 → 6×6 40 道 L1 → 190 道自由练习；题库顺序、阶段进度和选关逻辑已接通。
 - 已完成：**Canvas 视觉组件体系**——卡片/按钮/阴影/自动对比色、矢量图标、大厅/加载页/棋盘页/弹窗统一视觉层级。
-- 未开始：真实音频资源（`assets/audio/` 为空）、真实广告位 ID、开放数据域排行榜真机联调、埋点上报、发布流程。
+- 已完成：**设置页**——主题选择、暗色/原木广告解锁、音效开关、震动开关；对局震动遵循用户设置。
+- 已完成：**7 个真实短音效**——统一由 `AudioHaptic` 预创建并复用，已接入大厅点击、选格、落子、错误、撤销、通关等事件。
+- 未开始：真实广告位 ID、开放数据域排行榜真机联调、埋点上报、发布流程。
 
 ### 代码结构
 
@@ -30,13 +32,14 @@ src/
 │   ├── Storage.ts           §4 Schema 读写 + v1→v2 迁移
 │   ├── LevelBank.ts         题库加载 / 按档检索 / toCells
 │   ├── EntryPlan.ts         入门教学线 / 练习池 / 阶段进度
+│   ├── AudioHaptic.ts       7 音效池 + 震动开关
 │   └── AdManager.ts         激励视频 / 插屏频控 / Banner（AD_MOCK=true）
 ├── scenes/
 │   ├── Scene.ts             抽象场景 + RenderLoop（脏标记渲染）
 │   ├── LoadingScene.ts
 │   ├── HomeScene.ts         标题 + 四档难度 + 每日挑战入口
 │   └── PlayScene.ts         棋盘 / HUD / 工具栏 / 键盘 / 提示条 / 三个弹窗
-├── ui/                      theme / draw / BoardRenderer / WinModal / ReviveModal
+├── ui/                      theme / draw / BoardRenderer / WinModal / ReviveModal / SettingsModal
 ├── utils/                   layout / platform / time
 └── types/wx-game.d.ts       小游戏 Canvas 与 wx 游戏 API 补声明
 ```
@@ -45,11 +48,12 @@ src/
 
 | 产物 | 体积 |
 |---|---|
-| `game.js` | 70.6 KB（预算 400 KB 的 18%） |
+| `game.js` | 77.4 KB（预算 400 KB 的 19%） |
 | `game.json` / `project.config.json` | < 1 KB |
 | `openDataContext/index.js` | 4.6 KB |
 | `assets/levels/*.json`（5 个） | 277 KB |
-| **合计** | **353 KB（主包上限 4 MB 的 8.6%）** |
+| 音效（7 个 m4a） | 39 KB |
+| **合计** | **399 KB（主包上限 4 MB 的 9.7%）** |
 
 ## 常用验证
 
@@ -75,6 +79,7 @@ npm run watch            # 监听重建
 # Python 侧：造题与题库校验
 python3 tools/generate_levels.py --verify assets/levels          # 校验 + 跨文件去重
 python3 tools/generate_levels.py --all --daily --per-bucket 250 --seed 2026 --out assets/levels
+python3 tools/generate_audio.py                                  # 重新生成 7 个短音效
 ```
 
 造题脚本仅依赖标准库，**要求 Python 3.8+**（启动时自检版本）。实测环境为 Python 3.13，全量 1,364 题约 102 秒。
@@ -279,6 +284,18 @@ devEntry=6x6&devSave=completed  构造一份已完成的 6×6 存档
 - **问题**: `npm run build:dev` 内联 sourcemap 后 `game.js` 约 568KB，被生产包 400KB 预算判定失败。
 - **原因**: 开发构建和生产构建共用同一体积红线。
 - **解决**: 开发构建预算调整为 1.2MB，生产构建仍保持 400KB；最终发布前必须重新执行 `npm run build`。
+
+#### 30. 音效与震动设置没有 UI 且震动不受开关控制 (2026-12-06) —— 已修复
+
+- **问题**: `UserProfile` 已有 `soundOn` / `vibrateOn`，但大厅没有设置入口；对局震动始终触发，关闭开关也不会生效。
+- **原因**: 设置字段只完成了 Schema，没有接入交互和运行时判断。
+- **解决**: 新增 `SettingsModal`，接入主题选择、暗色/原木主题广告解锁、音效开关、震动开关；`PlayScene` 每局开始时读取 `vibrateOn`，所有震动统一经过开关判断。
+
+#### 31. 音效资源格式由 MP3 调整为 AAC/M4A (2026-12-06) —— 记录
+
+- **问题**: 规格书写明使用 7 个 mp3，但本机 `afconvert` 的 MP3 编码不可用，也没有 ffmpeg/lame。
+- **原因**: 系统保留了 MP3 文件格式识别，但实际编码器返回 `ExtAudioFileSetProperty ('cfmt') failed ('fmt?')`。
+- **解决**: 使用同为目标格式的 AAC/M4A，单声道、44.1kHz、96kbps 目标；7 个文件合计约 39KB。微信 `InnerAudioContext` 支持该格式，后续若发现机型兼容问题再补 MP3 资产。
 
 ## 架构决策记录
 

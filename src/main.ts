@@ -30,7 +30,8 @@ import {
   storageHasNoProfile,
 } from './managers/Storage';
 import { getDailyLevel } from './core/DailyMapper';
-import { AdManager } from './managers/AdManager';
+import { AdManager, toastAdFailed } from './managers/AdManager';
+import { AudioHaptic } from './managers/AudioHaptic';
 import { computeLayout, BANNER_GAP } from './utils/layout';
 import {
   getScreenInfo,
@@ -42,6 +43,7 @@ import {
   type ScreenInfo,
 } from './utils/platform';
 import { todayStr } from './utils/time';
+import type { ThemeId } from './ui/theme';
 import {
   getCompletedFixtureLevel,
   makeCompletedSnapshot,
@@ -58,6 +60,7 @@ class Game {
   private scenes = new Map<SceneId, Scene>();
   private bank: LevelBank | null = null;
   private ads = new AdManager();
+  private audio = new AudioHaptic();
 
   private sceneContext: SceneContext;
 
@@ -71,6 +74,7 @@ class Game {
       canvas: this.canvas,
       ctx: this.ctx2d,
       layout: this.layout,
+      audio: this.audio,
       markDirty: () => {
         this.loop?.markDirty();
       },
@@ -92,6 +96,7 @@ class Game {
     if (storageHasNoProfile()) {
       saveProfile(defaultProfile());
     }
+    this.audio.sync(loadProfile());
 
     this.ads.init();
     this.ensureScenes();
@@ -174,7 +179,28 @@ class Game {
       onStartNew: (d: Difficulty) => this.startNew(d),
       onContinue: (d: Difficulty) => this.resumeGame(d),
       onDaily: () => this.startDaily(),
+      onUnlockTheme: (theme: ThemeId) => this.unlockTheme(theme),
     });
+  }
+
+  private async unlockTheme(theme: ThemeId): Promise<boolean> {
+    const result = await this.ads.showRewarded();
+    this.ads.markAdEnd();
+    if (result === 'not_ended') {
+      toast('看完视频才能解锁主题哦');
+      return false;
+    }
+    if (result !== 'ok') {
+      toastAdFailed();
+      return false;
+    }
+    const profile = loadProfile();
+    if (!profile.unlockedThemes.includes(theme)) {
+      profile.unlockedThemes.push(theme);
+      saveProfile(profile);
+    }
+    toast('主题已解锁');
+    return true;
   }
 
   // -------------------------------------------------------------------------

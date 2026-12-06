@@ -124,6 +124,18 @@ declare namespace WechatMiniprogram {
     canvas?: Canvas;
   }
 
+  interface GameInnerAudioContext {
+    src: string;
+    volume: number;
+    loop: boolean;
+    autoplay: boolean;
+    play(): void;
+    stop(): void;
+    seek(position: number): void;
+    destroy(): void;
+    onError(cb: (res: { errMsg: string; errCode?: number }) => void): void;
+  }
+
   interface GameApi {
     /** 创建主屏 canvas（首次调用即上屏画布） */
     createCanvas(): Canvas;
@@ -131,6 +143,8 @@ declare namespace WechatMiniprogram {
     createOffscreenCanvas(opts: { type: '2d' | 'webgl'; width: number; height: number }): Canvas;
     /** 开放数据域上下文 */
     getOpenDataContext(): OpenDataContextLike;
+    /** 短音效播放器 */
+    createInnerAudioContext(): GameInnerAudioContext;
 
     onTouchStart(cb: (res: WxTouchEvent) => void): void;
     onTouchMove(cb: (res: WxTouchEvent) => void): void;

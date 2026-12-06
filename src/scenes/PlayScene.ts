@@ -39,7 +39,7 @@ import type { KeyHit, ToolHit } from '../ui/BoardRenderer';
 import { WinModal, type WinAction, type WinInfo } from '../ui/WinModal';
 import { ReviveModal, type ReviveAction } from '../ui/ReviveModal';
 import { AdManager, toastAdFailed } from '../managers/AdManager';
-import { vibrateShort, toast, log, getScreenInfo } from '../utils/platform';
+import { toast, log, getScreenInfo } from '../utils/platform';
 import { solveStep } from '../core/solver/humanSolver';
 import { setExplainer } from '../core/solver/techniques';
 import { makeExplainer } from '../core/solver/explain';
@@ -96,7 +96,6 @@ export class PlayScene extends Scene {
   private lastSaveAt = 0;
   /** 上一 tick 是否处于错误闪烁中，用于在闪烁结束时触发一次重绘 */
   private wasFlashing = false;
-
   constructor(ctx: SceneContext) {
     super('PLAY', ctx);
   }
@@ -107,6 +106,7 @@ export class PlayScene extends Scene {
   onEnter(payload?: unknown): void {
     const p = payload as PlayPayload;
     this.payload = p;
+    this.ctx.audio.sync(loadProfile());
 
     const hearts = p.mode === 'MEDIUM' || p.mode === 'HARD' ? 3 : 0;
     this.board = new BoardModel(p.level, { hearts });
@@ -443,6 +443,7 @@ export class PlayScene extends Scene {
       const idx = r * board.n + c;
       if (idx !== this.selected) {
         this.selected = idx;
+        this.ctx.audio.play('tap');
         // 选格不启动计时（§3.3 只在落子/擦除/笔记/提示时启动）
         this.ctx.markDirty();
       }
@@ -473,12 +474,14 @@ export class PlayScene extends Scene {
         this.throttledSave();
         return;
       case 'correct':
-        vibrateShort('light');
+        this.ctx.audio.vibrate('light');
+        this.ctx.audio.play(res.unitsCompleted > 0 ? 'line' : 'place');
         this.ctx.markDirty();
         this.afterMove();
         return;
       case 'wrong':
-        vibrateShort(board.heartsEnabled ? 'medium' : 'light');
+        this.ctx.audio.vibrate(board.heartsEnabled ? 'medium' : 'light');
+        this.ctx.audio.play(board.heartsEnabled ? 'heartbreak' : 'error');
         this.ctx.markDirty();
         // 扣心后立即写存档（§5.3 防杀后台白嫖）
         this.persist();
@@ -499,6 +502,7 @@ export class PlayScene extends Scene {
         const idx = board.undo();
         if (idx >= 0) {
           this.selected = idx;
+          this.ctx.audio.play('undo');
           this.ctx.markDirty();
           this.throttledSave();
         }
@@ -511,6 +515,7 @@ export class PlayScene extends Scene {
         }
         this.ensureTimerRunning();
         if (board.erase(this.selected)) {
+          this.ctx.audio.play('tap');
           this.ctx.markDirty();
           this.throttledSave();
         }
@@ -518,10 +523,12 @@ export class PlayScene extends Scene {
       }
       case 'notes': {
         this.noteMode = !this.noteMode;
+        this.ctx.audio.play('tap');
         this.ctx.markDirty();
         break;
       }
       case 'hint':
+        this.ctx.audio.play('tap');
         void this.doHint();
         break;
     }
@@ -612,7 +619,10 @@ export class PlayScene extends Scene {
     const elapsed = this.timer.stop();
 
     // 2. 震动
-    for (let i = 0; i < 3; i++) setTimeout(() => vibrateShort('light'), i * 120);
+    this.ctx.audio.play('win');
+    for (let i = 0; i < 3; i++) {
+      setTimeout(() => this.ctx.audio.vibrate('light'), i * 120);
+    }
 
     const profile = loadProfile();
     const isDaily = p.mode === 'DAILY';

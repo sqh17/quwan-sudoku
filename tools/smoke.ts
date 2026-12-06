@@ -95,10 +95,16 @@ function makeCtx(stats: DrawStats): CanvasRenderingContext2D {
 // ---------------------------------------------------------------------------
 // wx mock
 // ---------------------------------------------------------------------------
-function installWxMock(): { stats: DrawStats; rafQueue: Array<() => void>; storage: Map<string, string> } {
+function installWxMock(): {
+  stats: DrawStats;
+  rafQueue: Array<() => void>;
+  storage: Map<string, string>;
+  audioPlays: string[];
+} {
   const stats: DrawStats = { fillRect: 0, fillText: 0, fill: 0, stroke: 0, arc: 0, moveTo: 0, texts: [] };
   const rafQueue: Array<() => void> = [];
   const storage = new Map<string, string>();
+  const audioPlays: string[] = [];
 
   const canvas = {
     width: 750,
@@ -127,6 +133,22 @@ function installWxMock(): { stats: DrawStats; rafQueue: Array<() => void>; stora
 
     // ---- Canvas ----
     createCanvas: () => canvas,
+    createInnerAudioContext: () => {
+      const audio = {
+        src: '',
+        volume: 1,
+        loop: false,
+        autoplay: false,
+        play: () => {
+          if (audio.src) audioPlays.push(audio.src);
+        },
+        stop: () => undefined,
+        seek: () => undefined,
+        destroy: () => undefined,
+        onError: () => undefined,
+      };
+      return audio;
+    },
 
     // ---- 存储 ----
     getStorageSync: (k: string) => storage.get(k) ?? '',
@@ -173,12 +195,12 @@ function installWxMock(): { stats: DrawStats; rafQueue: Array<() => void>; stora
   };
   (globalThis as Record<string, unknown>).cancelAnimationFrame = () => undefined;
 
-  return { stats, rafQueue, storage };
+  return { stats, rafQueue, storage, audioPlays };
 }
 
 // ---------------------------------------------------------------------------
 async function main(): Promise<void> {
-  const { stats, rafQueue, storage } = installWxMock();
+  const { stats, rafQueue, storage, audioPlays } = installWxMock();
 
   console.log('\n[1] 加载入口（模拟小游戏启动）');
   // 直接 import 会执行 main.ts 顶层的启动代码
@@ -228,8 +250,11 @@ async function main(): Promise<void> {
     { drawBoard, drawHud, drawKeypad, drawToolbar },
     { WinModal },
     { ReviveModal },
+    { SettingsModal },
     { PlayScene },
     { AdManager },
+    { defaultProfile },
+    { AudioHaptic },
   ] = await Promise.all([
     import('../src/core/BoardModel'),
     import('../src/utils/layout'),
@@ -237,8 +262,11 @@ async function main(): Promise<void> {
     import('../src/ui/BoardRenderer'),
     import('../src/ui/WinModal'),
     import('../src/ui/ReviveModal'),
+    import('../src/ui/SettingsModal'),
     import('../src/scenes/PlayScene'),
     import('../src/managers/AdManager'),
+    import('../src/managers/Storage'),
+    import('../src/managers/AudioHaptic'),
   ]);
   const intro = JSON.parse(
     fs.readFileSync(path.join(ROOT, 'assets/levels/intro.json'), 'utf8')
@@ -260,6 +288,8 @@ async function main(): Promise<void> {
     { n: level.size }
   );
   const theme = getTheme('dark');
+  const settingsProfile = defaultProfile();
+  const audio = new AudioHaptic();
   let uiError = '';
   try {
     drawBoard(uiCtx, board, uiLayout, theme, { selected: 1, flashing: 2 });
@@ -292,6 +322,13 @@ async function main(): Promise<void> {
     const reviveModal = new ReviveModal();
     reviveModal.show();
     reviveModal.draw(uiCtx, uiLayout, theme);
+
+    const settingsModal = new SettingsModal();
+    settingsModal.show(settingsProfile);
+    settingsModal.draw(uiCtx, uiLayout, theme);
+
+    audio.sync(settingsProfile);
+    audio.play('tap');
   } catch (e) {
     uiError = String(e);
   }
@@ -300,6 +337,12 @@ async function main(): Promise<void> {
   check('对局 HUD 已渲染', uiText.includes('00:42'), `实际文本=${uiText}`);
   check('通关弹窗已渲染', uiText.includes('通关'), `实际文本=${uiText}`);
   check('复活弹窗已渲染', uiText.includes('红心用完了'), `实际文本=${uiText}`);
+  check('设置弹窗已渲染', uiText.includes('设置') && uiText.includes('外观主题'), `实际文本=${uiText}`);
+  check('音效播放器已复用并播放 tap', audioPlays.some((src) => src.endsWith('tap.m4a')));
+  const beforeMute = audioPlays.length;
+  audio.setSoundEnabled(false);
+  audio.play('error');
+  check('音效关闭后不再播放', audioPlays.length === beforeMute);
 
   console.log('\n[4] 已完成存档恢复');
   storage.set('SAVED_BOARD_ENTRY', {
@@ -317,6 +360,7 @@ async function main(): Promise<void> {
     canvas: uiCtx.canvas as unknown as Canvas,
     ctx: uiCtx,
     layout: uiLayout,
+    audio: new AudioHaptic(),
     markDirty: () => undefined,
     goto: () => undefined,
   });

@@ -8,6 +8,7 @@
  */
 
 import type { Layout } from '../utils/layout';
+import type { AudioHaptic } from '../managers/AudioHaptic';
 
 export type SceneId = 'LOADING' | 'HOME' | 'PLAY';
 
@@ -15,6 +16,7 @@ export interface SceneContext {
   canvas: Canvas;
   ctx: CanvasRenderingContext2D;
   layout: Layout;
+  audio: AudioHaptic;
   /** 请求重绘 */
   markDirty: () => void;
   /** 切换场景 */
