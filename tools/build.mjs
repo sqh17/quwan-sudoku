@@ -32,6 +32,69 @@ function humanSize(bytes) {
   return bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`;
 }
 
+/**
+ * 校验 game.json 的字段类型是否符合微信官方规范。
+ *
+ * 为什么需要：这类错误在微信开发者工具里才暴露，报错信息只说
+ * 「["workers"] 不能为 ""」，不告诉你是哪个字段、期望什么类型，
+ * 排查一次要翻官方文档。而且它在真机上传时才暴露的也有可能。
+ *
+ * 官方规范（developers.weixin.qq.com/minigame/dev/reference/configuration/app.html）：
+ *   deviceOrientation String | showStatusBar Boolean | networkTimeout Object
+ *   workers String | subpackages Object Array | openDataContext String
+ *   resizable Boolean | plugins Object | permission Object
+ *   requiredBackgroundModes Array | navigateToMiniProgramAppIdList Array
+ *   darkmode Boolean
+ *
+ * 全部字段都是可选的，所以「没写」永远合法；写错了才是问题。
+ */
+const GAME_JSON_SCHEMA = {
+  deviceOrientation: 'string',
+  showStatusBar: 'boolean',
+  networkTimeout: 'object',
+  workers: 'string',
+  subpackages: 'array',
+  openDataContext: 'string',
+  resizable: 'boolean',
+  plugins: 'object',
+  permission: 'object',
+  requiredBackgroundModes: 'array',
+  navigateToMiniProgramAppIdList: 'array',
+  darkmode: 'boolean',
+};
+
+function validateGameJson(raw) {
+  let cfg;
+  try {
+    cfg = JSON.parse(raw);
+  } catch (e) {
+    throw new Error(`game.json 不是合法 JSON：${e.message}`);
+  }
+
+  const problems = [];
+  const typeOf = (v) => (Array.isArray(v) ? 'array' : typeof v);
+
+  for (const [key, expected] of Object.entries(GAME_JSON_SCHEMA)) {
+    if (!(key in cfg)) continue; // 未配置 = 使用默认值，合法
+    const actual = typeOf(cfg[key]);
+    if (actual !== expected) {
+      problems.push(`  "${key}" 类型应为 ${expected}，实际为 ${actual}`);
+    }
+  }
+
+  // 空字符串是高频坑：多数开发者以为「留个空值表示不用」，
+  // 但微信对 String 字段会直接报 "不能为 ''"。
+  for (const [key, value] of Object.entries(cfg)) {
+    if (typeof value === 'string' && value.trim() === '') {
+      problems.push(`  "${key}" 是空字符串 —— 微信会报 "不能为 ''"，请直接省略该字段`);
+    }
+  }
+
+  if (problems.length > 0) {
+    throw new Error(`game.json 字段校验失败：\n${problems.join('\n')}`);
+  }
+}
+
 /** 构建前清理，避免残留旧产物 */
 function clean() {
   if (fs.existsSync(DIST)) fs.rmSync(DIST, { recursive: true, force: true });
@@ -64,7 +127,10 @@ function copyStatic() {
   // project.config.json 不复制 —— 它是项目级配置，指向 dist/，
   // 复制进去只会多一份 1.3KB 的无用产物。
   const gameJson = path.join(ROOT, 'game.json');
-  if (fs.existsSync(gameJson)) fs.copyFileSync(gameJson, path.join(DIST, 'game.json'));
+  if (fs.existsSync(gameJson)) {
+    validateGameJson(fs.readFileSync(gameJson, 'utf8'));
+    fs.copyFileSync(gameJson, path.join(DIST, 'game.json'));
+  }
 
   // 开放数据域（独立包，不参与主包打包）
   const odcSrc = path.join(ROOT, 'openDataContext');

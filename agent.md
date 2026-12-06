@@ -202,6 +202,19 @@ TS 侧依赖：Node 18+ / TypeScript 5.7 / tsx 4.19（`npm install` 安装，仅
 - **原因**: 双重问题——①mock 的 `fill()` 是空实现，而 `drawRoundRect` 走的是 `beginPath → arcTo → fill`，不经过 `fillRect`，所以按钮和卡片完全没被计数；②`>50` 这个阈值是随手定的，不是从设计推导的，即使 mock 修好也只是「碰巧过」。
 - **解决**: mock 增加 `fill` 计数与 `texts` 采集；断言改为**校验渲染内容**——必须出现「趣玩数独」「开始新局」「每日挑战」、四个难度标签齐全、以及形如 `n / m` 的通关进度。文案比调用次数强得多：数字对了就说明大厅按设计渲染了。
 
+#### 23. `game.json` 的 `workers` 填了空字符串导致编译失败 (2026-12-06) —— 已修复
+
+- **问题**: 微信开发者工具编译报错 `dist/game.json: ["workers"] 不能为 ""`。
+- **原因**: 写 `game.json` 时照搬了模板结构，把 `workers` 填成了 `""`。但官方规范里 `workers` 是 **String 类型且可选**，语义是「Worker 代码放置的目录路径」——空字符串不是「不用」，而是「目录名是空的」，属于非法值。与之相对，`subpackages` 是 Object Array，空数组 `[]` 才是合法的。
+- **解决**: 删除 `workers` 字段（不用 Worker 就省略），并在 `tools/build.mjs` 中加入 `validateGameJson()`：按官方文档逐字段校验类型 + 拦截空字符串 + 拦截非法 JSON。**现在这类错误在 `npm run build` 阶段就会失败并指出具体字段**，不必等开发者工具才暴露。
+- **意义**: 开发者工具的报错信息只说「不能为 ""」，不说是哪个字段、期望什么类型，排查一次要翻官方文档。这种错误必须在构建期拦。
+
+#### 24. 开发者工具会自动改写 `project.config.json` (2026-12-06) —— 记录
+
+- **现象**: 首次导入项目后，工具自动写入真实 AppID（`touristappid` → `wx0fc6781efbcb6e6b`）、补充新版工具默认字段（`compileWorklet` / `packNpmManually` / `babelSetting` 等）、追加 `simulatorPluginLibVersion` / `isGameTourist` / `editorSetting`。
+- **处理**: 这些改动**已提交**。AppID 必须在版本库里保持一致，否则协作者导入时会指向不同的小游戏账号。工具自动补充的字段是新版默认值，保留无害且能减少「工具版本升级后行为不一致」的困扰。
+- **注意**: `private.config.json` 仍被 `.gitignore` 排除（官方明确不建议提交），那里的个人编译模式设置不入库。
+
 #### 20. 移除无用代码与未使用参数 (2026-12-06) —— 已修复
 
 - **问题**: `HomeScene` 导入了不存在的 `levelsCount`；`techniques.ts` 的 `hiddenSingleIn` 带一个从未使用的 `geo` 参数；多处未使用变量（`dirtyFlag`、`font`、`theme`、`board`、`todayStr` 等）；`PlayScene` 末尾有一组无意义的 `export { countCleared, isCleared, parseLevelIndex }`。

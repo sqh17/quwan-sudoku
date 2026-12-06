@@ -8,7 +8,6 @@
   "subpackages": [],
   "openDataContext": "openDataContext",
   "resizable": false,
-  "workers": "",
   "plugins": {},
   "permission": {},
   "requiredBackgroundModes": [],
