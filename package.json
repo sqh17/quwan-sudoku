@@ -9,7 +9,7 @@
     "check:daily": "tsx tools/check-daily.ts",
     "check:board": "tsx tools/check-board.ts",
     "smoke": "tsx tools/smoke.ts",
-    "verify": "npm run typecheck && npm run regress && npm run check:explain && npm run check:daily && npm run check:board && npm run smoke",
+    "verify": "npm run typecheck && npm run regress && npm run check:explain && npm run check:daily && npm run check:board && npm run smoke && npm run build",
     "typecheck": "tsc --noEmit",
     "build": "node tools/build.mjs",
     "build:dev": "node tools/build.mjs --dev",

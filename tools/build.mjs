@@ -15,6 +15,7 @@
 import * as esbuild from 'esbuild';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import ts from 'typescript';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const DIST = path.join(ROOT, 'dist');
@@ -28,8 +29,40 @@ const BUDGET = {
   'game.js': 400 * 1024, // 规格书 §1.3：JS ≤ 150KB，这里放宽到 400KB 含调试信息
 };
 
+const FORBIDDEN_RUNTIME_SYNTAX = new Map([
+  [ts.SyntaxKind.QuestionDotToken, '可选链 ?.'],
+  [ts.SyntaxKind.QuestionQuestionToken, '空值合并 ??'],
+  [ts.SyntaxKind.QuestionQuestionEqualsToken, '逻辑赋值 ??='],
+  [ts.SyntaxKind.BarBarEqualsToken, '逻辑赋值 ||='],
+  [ts.SyntaxKind.AmpersandAmpersandEqualsToken, '逻辑赋值 &&='],
+]);
+
 function humanSize(bytes) {
   return bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`;
+}
+
+/**
+ * 小游戏真机 JSCore 不保证支持 ES2020+ 语法。
+ * 即使 project.config.json 打开增强编译，也不能把兼容性交给开发者工具。
+ */
+function validateBundleSyntax(file) {
+  const code = fs.readFileSync(file, 'utf8');
+  const source = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const issues = new Set();
+
+  const visit = (node) => {
+    const issue = FORBIDDEN_RUNTIME_SYNTAX.get(node.kind);
+    if (issue) issues.add(issue);
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+
+  if (issues.size > 0) {
+    throw new Error(
+      `${path.basename(file)} 含真机不兼容语法：${Array.from(issues).join('、')}。` +
+      '请检查 esbuild target 是否被改回 ES2020+。',
+    );
+  }
 }
 
 /**
@@ -139,7 +172,10 @@ function copyStatic() {
     fs.mkdirSync(odcDst, { recursive: true });
     for (const f of fs.readdirSync(odcSrc)) {
       const src = path.join(odcSrc, f);
-      if (fs.statSync(src).isFile()) fs.copyFileSync(src, path.join(odcDst, f));
+      if (fs.statSync(src).isFile()) {
+        if (f.endsWith('.js')) validateBundleSyntax(src);
+        fs.copyFileSync(src, path.join(odcDst, f));
+      }
     }
   }
 }
@@ -180,18 +216,31 @@ function report() {
   }
 }
 
+const runtimeGuardPlugin = {
+  name: 'runtime-guard',
+  setup(build) {
+    build.onEnd((result) => {
+      if (result.errors.length > 0) return;
+      validateBundleSyntax(path.join(DIST, 'game.js'));
+      copyStatic();
+      report();
+    });
+  },
+};
+
 const options = {
   entryPoints: [path.join(ROOT, 'src', 'main.ts')],
   outfile: path.join(DIST, 'game.js'),
   bundle: true,
   format: 'iife',
   globalName: 'Game',
-  target: ['es2020'],
+  target: ['es2017'],
   platform: 'neutral',
   minify: !dev,
   sourcemap: dev ? 'inline' : false,
   legalComments: 'none',
   logLevel: 'info',
+  plugins: [runtimeGuardPlugin],
   define: {
     __DEV__: dev ? 'true' : 'false',
   },
@@ -206,16 +255,12 @@ async function run() {
     const ctx = await esbuild.context(options);
     await ctx.watch();
     console.log('监听中…（修改 src/ 自动重建）');
-    copyStatic();
-    report();
     return;
   }
 
   const t0 = Date.now();
   await esbuild.build(options);
-  copyStatic();
   console.log(`\n构建完成，耗时 ${Date.now() - t0} ms`);
-  report();
 }
 
 run().catch((e) => {

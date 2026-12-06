@@ -231,6 +231,12 @@ TS 侧依赖：Node 18+ / TypeScript 5.7 / tsx 4.19（`npm install` 安装，仅
 
 - **说明**: §5.4 规定撤销只回退盘面与历史，**不**返还已扣红心。若返还，玩家可对同一格反复试错而不付代价，红心机制失效。实现严格遵循该规则，`check-board.ts` 有对应断言锁定，勿在优化时「顺手修正」。
 
+#### 25. 真机不支持 ES2020 语法导致 game.js 启动失败 (2026-12-06) —— 已修复
+
+- **问题**: 真机调试报 `invalid file: game.js`、`SyntaxError: Unexpected token ?`。产物中生成了可选链 `?.` 和空值合并 `??`。
+- **原因**: esbuild 使用 `target: es2020`，而 `project.config.json` 关闭了 ES6/增强编译，真机 JSCore 将源码中的 ES2020 语法原样交给解析器。
+- **解决**: 构建目标统一降为 ES2017，`tsconfig` 的 target/lib 同步为 ES2017；构建结束后用 TypeScript AST 检查 `game.js` 和开放数据域 JS，发现 `?.`、`??`、逻辑赋值时直接失败。`npm run verify` 现在会执行生产构建，防止回归。
+
 ## 架构决策记录
 
 ### ADR-001 不接入微信云开发（2026-12-06）
