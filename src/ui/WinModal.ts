@@ -13,7 +13,9 @@
 
 import type { Theme } from '../ui/theme';
 import type { Ctx } from '../ui/draw';
-import { dim, drawText, fillRoundRect, measureText } from '../ui/draw';
+import { dim, drawText, fillCircle, measureText } from '../ui/draw';
+import { drawButton, drawCard, withAlpha } from '../ui/components';
+import { drawIcon } from '../ui/icons';
 import type { Layout } from '../utils/layout';
 import { RADIUS, FONT } from '../utils/layout';
 import { formatTime } from '../utils/time';
@@ -64,25 +66,33 @@ export class WinModal {
     if (!this.info) return;
     const { screenW, screenH } = layout;
 
-    dim(ctx, screenW, screenH, 0.55);
+    dim(ctx, screenW, screenH, 0.58);
 
     const cardW = Math.min(screenW - 64, 340);
-    const cardH = this.info.mode === 'CHALLENGE' ? 330 : 310;
+    const cardH = this.info.mode === 'CHALLENGE' ? 356 : 338;
     const cardX = (screenW - cardW) / 2;
     const cardY = (screenH - cardH) / 2;
     const cx = screenW / 2;
 
-    fillRoundRect(ctx, cardX, cardY, cardW, cardH, RADIUS.lg, theme.surface);
+    drawCard(ctx, { x: cardX, y: cardY, w: cardW, h: cardH }, theme, { radius: RADIUS.lg });
+
+    const iconName = this.info.mode === 'CHALLENGE'
+      ? 'spark'
+      : this.info.mode === 'DAILY'
+        ? 'check'
+        : 'trophy';
+    fillCircle(ctx, cx, cardY + 42, 25, withAlpha(theme.textUser, 0.14));
+    drawIcon(ctx, iconName, cx, cardY + 42, 23, theme.textUser);
 
     // 标题
-    drawText(ctx, '通关！', cx, cardY + 42, {
+    drawText(ctx, '通关', cx, cardY + 82, {
       size: FONT.lg,
       color: theme.textGiven,
       weight: 'bold',
       align: 'center',
       baseline: 'middle',
     });
-    drawText(ctx, this.info.difficultyLabel, cx, cardY + 70, {
+    drawText(ctx, this.info.difficultyLabel, cx, cardY + 106, {
       size: FONT.sm,
       color: theme.lineBold,
       align: 'center',
@@ -90,7 +100,7 @@ export class WinModal {
     });
 
     // 用时（大字，font-xl）
-    drawText(ctx, formatTime(this.info.elapsedSeconds), cx, cardY + 120, {
+    drawText(ctx, formatTime(this.info.elapsedSeconds), cx, cardY + 150, {
       size: FONT.xl + 8,
       color: theme.textUser,
       weight: 'bold',
@@ -99,12 +109,12 @@ export class WinModal {
     });
 
     // 副文案
-    let subY = cardY + 162;
+    let subY = cardY + 190;
     const sub = this.subtitle();
     for (const line of sub) {
       drawText(ctx, line, cx, subY, {
         size: FONT.sm,
-        color: line.includes('刷新') ? theme.err : theme.lineBold,
+        color: line.includes('刷新') ? theme.textUser : theme.lineBold,
         weight: line.includes('刷新') ? 'bold' : 'normal',
         align: 'center',
         baseline: 'middle',
@@ -147,13 +157,9 @@ export class WinModal {
     }
 
     for (const b of this.buttons) {
-      fillRoundRect(ctx, b.rect.x, b.rect.y, b.rect.w, b.rect.h, RADIUS.md, b.primary ? theme.textUser : theme.btn);
-      drawText(ctx, b.label, b.rect.x + b.rect.w / 2, b.rect.y + b.rect.h / 2, {
-        size: FONT.md,
-        color: b.primary ? '#FFFFFF' : theme.textGiven,
-        weight: b.primary ? 'bold' : 'normal',
-        align: 'center',
-        baseline: 'middle',
+      drawButton(ctx, b.rect, b.label, theme, {
+        variant: b.primary ? 'primary' : 'secondary',
+        radius: RADIUS.md,
       });
     }
   }

@@ -220,13 +220,90 @@ async function main(): Promise<void> {
   check('四个难度标签齐全', missing.length === 0, `缺少 ${missing.join(',')}`);
   check('渲染了已通关进度', /\d+\s*\/\s*\d+/.test(joined), `实际文本=${joined}`);
 
-  console.log('\n[3] 存储初始化');
+  console.log('\n[3] 对局与弹窗视觉组件');
+  const [
+    { BoardModel },
+    { computeLayout },
+    { getTheme },
+    { drawBoard, drawHud, drawKeypad, drawToolbar },
+    { WinModal },
+    { ReviveModal },
+  ] = await Promise.all([
+    import('../src/core/BoardModel'),
+    import('../src/utils/layout'),
+    import('../src/ui/theme'),
+    import('../src/ui/BoardRenderer'),
+    import('../src/ui/WinModal'),
+    import('../src/ui/ReviveModal'),
+  ]);
+  const intro = JSON.parse(
+    fs.readFileSync(path.join(ROOT, 'assets/levels/intro.json'), 'utf8')
+  ) as { levels: Array<{ id: string; size: 4 | 6 | 9; maxLevel: number; puzzle: string; solution: string }> };
+  const level = intro.levels[0];
+  const board = new BoardModel(level, { hearts: 3 });
+  const uiStats: DrawStats = { fillRect: 0, fillText: 0, fill: 0, stroke: 0, arc: 0, moveTo: 0, texts: [] };
+  const uiCtx = makeCtx(uiStats);
+  const uiLayout = computeLayout(
+    {
+      width: 375,
+      height: 667,
+      pixelRatio: 2,
+      safeArea: { top: 20, left: 0, right: 375, bottom: 667, width: 375, height: 647 },
+      statusBarHeight: 20,
+      safeAreaTop: 20,
+      platform: 'devtools',
+    },
+    { n: level.size }
+  );
+  const theme = getTheme('dark');
+  let uiError = '';
+  try {
+    drawBoard(uiCtx, board, uiLayout, theme, { selected: 1, flashing: 2 });
+    drawHud(uiCtx, uiLayout, theme, {
+      timeText: '00:42',
+      hearts: 2,
+      heartsEnabled: true,
+      difficultyLabel: '入门 4×4',
+      paused: false,
+    });
+    drawToolbar(uiCtx, uiLayout, theme, {
+      canUndo: true,
+      noteMode: true,
+      hintLabel: '提示',
+      hintEnabled: true,
+    });
+    drawKeypad(uiCtx, uiLayout, theme, board);
+
+    const winModal = new WinModal();
+    winModal.show({
+      mode: 'MAIN',
+      difficultyLabel: '入门 4×4',
+      elapsedSeconds: 42,
+      prevBestSeconds: 50,
+      isNewBest: true,
+      isFirstClear: true,
+    });
+    winModal.draw(uiCtx, uiLayout, theme);
+
+    const reviveModal = new ReviveModal();
+    reviveModal.show();
+    reviveModal.draw(uiCtx, uiLayout, theme);
+  } catch (e) {
+    uiError = String(e);
+  }
+  check('棋盘页与弹窗绘制无异常', uiError === '', uiError);
+  const uiText = uiStats.texts.join('|');
+  check('对局 HUD 已渲染', uiText.includes('00:42'), `实际文本=${uiText}`);
+  check('通关弹窗已渲染', uiText.includes('通关'), `实际文本=${uiText}`);
+  check('复活弹窗已渲染', uiText.includes('红心用完了'), `实际文本=${uiText}`);
+
+  console.log('\n[4] 存储初始化');
   // main.ts 启动时会写 USER_PROFILE_V1
   await new Promise((r) => setTimeout(r, 50));
   const profileKeys = [...storage.keys()].filter((k) => k.includes('USER_PROFILE'));
   check('已写入用户档案', profileKeys.length > 0, `keys=${[...storage.keys()].join(',')}`);
 
-  console.log('\n[4] 连续跑 5 帧（模拟主循环稳定性）');
+  console.log('\n[5] 连续跑 5 帧（模拟主循环稳定性）');
   let frameErrors = 0;
   for (let i = 0; i < 5; i++) {
     const f = rafQueue.shift();

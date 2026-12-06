@@ -16,8 +16,10 @@
 import type { BoardModel } from '../core/BoardModel';
 import type { Theme } from '../ui/theme';
 import type { Ctx } from '../ui/draw';
-import { drawText, fillRect, fillRoundRect, line } from '../ui/draw';
-import type { Layout } from '../utils/layout';
+import { drawText, fillCircle, fillRect, fillRoundRect, line, strokeRoundRect } from '../ui/draw';
+import { withAlpha } from '../ui/components';
+import { drawIcon, type IconName } from '../ui/icons';
+import { FONT, type Layout } from '../utils/layout';
 
 export interface BoardViewState {
   /** 选中格一维索引，-1 表示无 */
@@ -86,8 +88,13 @@ export function drawBoard(
   const { x, y, size } = layout.board;
   const cell = size / n;
 
-  // 棋盘外框（圆角底，视觉上让棋盘成为一块整体）
-  fillRoundRect(ctx, x - 2, y - 2, size + 4, size + 4, 4, theme.lineBold);
+  // 棋盘外框与轻阴影，让棋盘成为页面的视觉中心
+  ctx.save();
+  ctx.shadowColor = theme.id === 'dark' ? 'rgba(0,0,0,0.5)' : 'rgba(55,42,24,0.16)';
+  ctx.shadowBlur = 16;
+  ctx.shadowOffsetY = 6;
+  fillRoundRect(ctx, x - 4, y - 4, size + 8, size + 8, 6, theme.surface);
+  ctx.restore();
 
   const hl = computeHighlight(board, view.selected);
 
@@ -100,6 +107,9 @@ export function drawBoard(
       if (hl.sameValue.has(i)) color = theme.hlSame;
       if (i === view.selected) color = theme.hlRow;
       fillRect(ctx, x + c * cell, y + r * cell, cell + 0.5, cell + 0.5, color);
+      if (i === view.selected) {
+        fillRect(ctx, x + c * cell, y + r * cell, cell + 0.5, cell + 0.5, withAlpha(theme.textUser, 0.12));
+      }
     }
   }
 
@@ -107,9 +117,7 @@ export function drawBoard(
   if (view.selected >= 0) {
     const sr = Math.floor(view.selected / n);
     const sc = view.selected % n;
-    ctx.strokeStyle = theme.sel;
-    ctx.lineWidth = 2;
-    ctx.strokeRect(x + sc * cell + 1, y + sr * cell + 1, cell - 2, cell - 2);
+    strokeRoundRect(ctx, x + sc * cell + 1, y + sr * cell + 1, cell - 2, cell - 2, 2, theme.sel, 2);
   }
 
   // ---- 4. 错误闪烁 ----
@@ -140,6 +148,16 @@ export function drawBoard(
   for (let i = board.boxH; i < n; i += board.boxH) {
     line(ctx, x, Math.round(y + i * cell), x + size, Math.round(y + i * cell), theme.lineBold, 2);
   }
+  strokeRoundRect(
+    ctx,
+    x - 0.5,
+    y - 0.5,
+    size + 1,
+    size + 1,
+    4,
+    withAlpha(theme.lineBold, 0.82),
+    1
+  );
 
   // ---- 6. 数字与笔记 ----
   const digitSize = Math.round(cell * 0.58);
@@ -239,19 +257,16 @@ export function drawHud(
   const y = safeTop;
   const h = 56;
   const cy = y + h / 2;
+  fillRect(ctx, 0, y, screenW, h, withAlpha(theme.surface, theme.id === 'dark' ? 0.56 : 0.46));
+  line(ctx, 0, y + h - 0.5, screenW, y + h - 0.5, withAlpha(theme.lineBold, 0.12), 1);
 
   // 返回
   const back = { x: 8, y: y + 6, w: 44, h: 44 };
-  drawText(ctx, '‹', back.x + 22, cy, {
-    size: 28,
-    color: theme.textGiven,
-    align: 'center',
-    baseline: 'middle',
-  });
+  drawIcon(ctx, 'back', back.x + 22, cy, 22, theme.textGiven);
 
   // 难度
   drawText(ctx, info.difficultyLabel, back.x + back.w + 4, cy, {
-    size: 16,
+    size: FONT.md,
     color: theme.textGiven,
     weight: 'bold',
     baseline: 'middle',
@@ -267,16 +282,9 @@ export function drawHud(
   // 暂停
   const pause = { x: screenW - 52, y: y + 6, w: 44, h: 44 };
   if (info.paused) {
-    drawText(ctx, '▶', pause.x + 22, cy, {
-      size: 20,
-      color: theme.textGiven,
-      align: 'center',
-      baseline: 'middle',
-    });
+    drawIcon(ctx, 'play', pause.x + 22, cy, 20, theme.textGiven);
   } else {
-    // 两条竖线表示暂停
-    fillRect(ctx, pause.x + 14, cy - 9, 4, 18, theme.textGiven);
-    fillRect(ctx, pause.x + 24, cy - 9, 4, 18, theme.textGiven);
+    drawIcon(ctx, 'pause', pause.x + 22, cy, 18, theme.textGiven);
   }
 
   // 计时（居中偏右，避开红心）
@@ -295,12 +303,7 @@ export function drawHud(
       const hx = screenW - 78 + i * 20;
       const alive = i < info.hearts;
       ctx.globalAlpha = alive ? 1 : 0.25;
-      drawText(ctx, '♥', hx, cy, {
-        size: 16,
-        color: theme.err,
-        align: 'center',
-        baseline: 'middle',
-      });
+      drawIcon(ctx, 'heart', hx, cy, 16, theme.err);
       ctx.globalAlpha = 1;
     }
   }
@@ -332,6 +335,12 @@ export function drawToolbar(
     { id: 'notes', label: '笔记', enabled: true, active: state.noteMode },
     { id: 'hint', label: state.hintLabel, enabled: state.hintEnabled },
   ];
+  const icons: Record<ToolId, IconName> = {
+    undo: 'undo',
+    erase: 'erase',
+    notes: 'notes',
+    hint: 'hint',
+  };
 
   const padX = 24;
   const gap = 8;
@@ -346,12 +355,16 @@ export function drawToolbar(
     const rect = { x, y: itemY, w: itemW, h: itemH };
     hits.push({ id: it.id, rect });
 
-    const bg = it.active ? theme.sel : theme.btn;
+    const bg = it.active ? withAlpha(theme.textUser, 0.14) : theme.surface;
+    const stroke = it.active ? withAlpha(theme.textUser, 0.55) : withAlpha(theme.lineBold, 0.14);
+    const fg = it.active ? theme.textUser : theme.textGiven;
     ctx.globalAlpha = it.enabled ? 1 : 0.35;
-    fillRoundRect(ctx, x, itemY, itemW, itemH, 10, bg);
-    drawText(ctx, it.label, x + itemW / 2, itemY + itemH / 2, {
-      size: 14,
-      color: it.active ? '#FFFFFF' : theme.textGiven,
+    fillRoundRect(ctx, x, itemY, itemW, itemH, 11, bg);
+    strokeRoundRect(ctx, x + 0.5, itemY + 0.5, itemW - 1, itemH - 1, 11, stroke, 1);
+    drawIcon(ctx, icons[it.id], x + itemW / 2, itemY + 16, 18, fg);
+    drawText(ctx, it.label, x + itemW / 2, itemY + 35, {
+      size: FONT.xs,
+      color: it.active ? theme.textUser : theme.lineBold,
       weight: it.active ? 'bold' : 'normal',
       align: 'center',
       baseline: 'middle',
@@ -392,9 +405,19 @@ export function drawKeypad(
     hits.push({ value: v, rect, disabled });
 
     ctx.globalAlpha = disabled ? 0.3 : 1;
-    fillRoundRect(ctx, rect.x, rect.y, rect.w, rect.h, 10, theme.btn);
-    drawText(ctx, String(v), rect.x + rect.w / 2, rect.y + rect.h / 2 - 2, {
-      size: Math.min(28, rect.w * 0.52),
+    fillRoundRect(ctx, rect.x, rect.y, rect.w, rect.h, 9, disabled ? theme.btn : theme.surface);
+    strokeRoundRect(
+      ctx,
+      rect.x + 0.5,
+      rect.y + 0.5,
+      rect.w - 1,
+      rect.h - 1,
+      9,
+      withAlpha(theme.lineBold, theme.id === 'dark' ? 0.3 : 0.14),
+      1
+    );
+    drawText(ctx, String(v), rect.x + rect.w / 2, rect.y + rect.h / 2 + 1, {
+      size: Math.min(24, rect.w * 0.6),
       color: theme.textGiven,
       weight: 'bold',
       align: 'center',
@@ -402,10 +425,14 @@ export function drawKeypad(
     });
     // 角标：剩余数量（§5.6）
     if (!disabled) {
-      drawText(ctx, String(remaining), rect.x + rect.w - 6, rect.y + 11, {
-        size: 10,
-        color: theme.lineBold,
-        align: 'right',
+      const badgeX = rect.x + rect.w - 8;
+      const badgeY = rect.y + 9;
+      fillCircle(ctx, badgeX, badgeY, 7, withAlpha(theme.textUser, 0.13));
+      drawText(ctx, String(remaining), badgeX, badgeY + 0.5, {
+        size: 9,
+        color: theme.textUser,
+        weight: 'bold',
+        align: 'center',
         baseline: 'middle',
       });
     }

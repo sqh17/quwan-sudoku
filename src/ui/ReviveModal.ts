@@ -14,7 +14,9 @@
 
 import type { Theme } from '../ui/theme';
 import type { Ctx } from '../ui/draw';
-import { dim, drawText, fillRoundRect } from '../ui/draw';
+import { dim, drawText, fillCircle } from '../ui/draw';
+import { drawButton, drawCard, withAlpha } from '../ui/components';
+import { drawIcon } from '../ui/icons';
 import type { Layout } from '../utils/layout';
 import { RADIUS, FONT } from '../utils/layout';
 
@@ -63,17 +65,19 @@ export class ReviveModal {
     if (!this.visible) return;
     const { screenW, screenH } = layout;
 
-    dim(ctx, screenW, screenH, 0.6);
+    dim(ctx, screenW, screenH, 0.62);
 
     const cardW = Math.min(screenW - 64, 320);
-    const cardH = 260;
+    const cardH = 300;
     const cardX = (screenW - cardW) / 2;
     const cardY = (screenH - cardH) / 2;
     const cx = screenW / 2;
 
-    fillRoundRect(ctx, cardX, cardY, cardW, cardH, RADIUS.lg, theme.surface);
+    drawCard(ctx, { x: cardX, y: cardY, w: cardW, h: cardH }, theme, { radius: RADIUS.lg });
+    fillCircle(ctx, cx, cardY + 44, 25, withAlpha(theme.err, 0.14));
+    drawIcon(ctx, 'heart', cx, cardY + 44, 22, theme.err);
 
-    drawText(ctx, '红心用完了', cx, cardY + 46, {
+    drawText(ctx, '红心用完了', cx, cardY + 84, {
       size: FONT.lg,
       color: theme.textGiven,
       weight: 'bold',
@@ -81,7 +85,7 @@ export class ReviveModal {
       baseline: 'middle',
     });
 
-    drawText(ctx, '看一段视频，恢复 1 颗红心继续这局', cx, cardY + 80, {
+    drawText(ctx, '看一段视频，恢复 1 颗红心继续这局', cx, cardY + 114, {
       size: FONT.sm,
       color: theme.lineBold,
       align: 'center',
@@ -89,7 +93,7 @@ export class ReviveModal {
     });
 
     if (this.errorMsg) {
-      drawText(ctx, this.errorMsg, cx, cardY + 104, {
+      drawText(ctx, this.errorMsg, cx, cardY + 140, {
         size: FONT.xs,
         color: theme.err,
         align: 'center',
@@ -106,36 +110,24 @@ export class ReviveModal {
         action: 'revive',
         label: this.loading ? '加载中…' : '看视频复活',
         primary: true,
-        rect: { x: cardX + padX, y: cardY + 130, w: innerW, h: btnH },
+        rect: { x: cardX + padX, y: cardY + 166, w: innerW, h: btnH },
       },
       {
         action: 'giveup',
         label: '放弃本局',
         primary: false,
-        rect: { x: cardX + padX, y: cardY + 130 + btnH + 12, w: innerW, h: btnH },
+        rect: { x: cardX + padX, y: cardY + 166 + btnH + 12, w: innerW, h: btnH },
       },
     ];
 
     for (const b of this.buttons) {
       const disabled = b.action === 'revive' && this.loading;
-      ctx.globalAlpha = disabled ? 0.4 : 1;
-      fillRoundRect(
-        ctx,
-        b.rect.x,
-        b.rect.y,
-        b.rect.w,
-        b.rect.h,
-        RADIUS.md,
-        b.primary ? theme.textUser : theme.btn
-      );
-      drawText(ctx, b.label, b.rect.x + b.rect.w / 2, b.rect.y + b.rect.h / 2, {
-        size: FONT.md,
-        color: b.primary ? '#FFFFFF' : theme.textGiven,
-        weight: b.primary ? 'bold' : 'normal',
-        align: 'center',
-        baseline: 'middle',
+      drawButton(ctx, b.rect, b.label, theme, {
+        variant: b.primary ? 'primary' : 'secondary',
+        icon: b.action === 'revive' ? 'play' : undefined,
+        disabled,
+        radius: RADIUS.md,
       });
-      ctx.globalAlpha = 1;
     }
   }
 

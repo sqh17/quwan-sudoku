@@ -29,9 +29,11 @@ import {
 } from '../managers/Storage';
 import { recordDailyCompletion, currentStreak } from '../core/DailyMapper';
 import { GameTimer, formatTime } from '../utils/time';
-import { computeLayout } from '../utils/layout';
+import { computeLayout, FONT } from '../utils/layout';
 import { getTheme } from '../ui/theme';
-import { clear, dim, drawText, fillRoundRect } from '../ui/draw';
+import { clear, dim, drawText, fillCircle, fillRoundRect } from '../ui/draw';
+import { drawCard, withAlpha } from '../ui/components';
+import { drawIcon } from '../ui/icons';
 import { drawBoard, drawHud, drawKeypad, drawToolbar } from '../ui/BoardRenderer';
 import type { KeyHit, ToolHit } from '../ui/BoardRenderer';
 import { WinModal, type WinAction, type WinInfo } from '../ui/WinModal';
@@ -236,7 +238,7 @@ export class PlayScene extends Scene {
     // ---- 弹窗 ----
     if (this.subState === 'WIN') this.winModal.draw(ctx, layout, theme);
     if (this.subState === 'REVIVE') this.reviveModal.draw(ctx, layout, theme);
-    if (this.subState === 'PAUSED') this.drawPauseOverlay(ctx, layout);
+    if (this.subState === 'PAUSED') this.drawPauseOverlay(ctx, layout, theme);
   }
 
   private difficultyLabel(p: PlayPayload): string {
@@ -315,44 +317,55 @@ export class PlayScene extends Scene {
     const barX = 16;
     const barY = layout.toolbar.y - barH - 8;
 
-    ctx.globalAlpha = 0.96;
-    fillRoundRect(ctx, barX, barY, barW, barH, 10, theme.surface);
-    ctx.globalAlpha = 1;
+    drawCard(ctx, { x: barX, y: barY, w: barW, h: barH }, theme, { radius: 10 });
+    fillRoundRect(ctx, barX + 10, barY + 14, 28, 24, 7, withAlpha(theme.textUser, 0.13));
 
     // 等级标签
-    drawText(ctx, `L${step.level}`, barX + 12, barY + barH / 2, {
-      size: 12,
+    drawText(ctx, `L${step.level}`, barX + 24, barY + barH / 2, {
+      size: FONT.xs,
       color: theme.textUser,
       weight: 'bold',
+      align: 'center',
       baseline: 'middle',
     });
 
     // 文案：最多两行，超出按 maxWidth 压缩
-    drawText(ctx, step.explanation, barX + 38, barY + barH / 2, {
-      size: 13,
+    drawText(ctx, step.explanation, barX + 48, barY + barH / 2, {
+      size: FONT.sm,
       color: theme.textGiven,
       baseline: 'middle',
-      maxWidth: barW - 50,
+      maxWidth: barW - 60,
     });
   }
 
   private drawPauseOverlay(
     ctx: CanvasRenderingContext2D,
-    layout: ReturnType<typeof computeLayout>
+    layout: ReturnType<typeof computeLayout>,
+    theme: ReturnType<typeof getTheme>
   ): void {
-    dim(ctx, layout.screenW, layout.screenH, 0.5);
+    dim(ctx, layout.screenW, layout.screenH, 0.52);
     const cx = layout.screenW / 2;
     const cy = layout.screenH / 2;
-    drawText(ctx, '已暂停', cx, cy - 16, {
-      size: 24,
-      color: '#FFFFFF',
+    const cardW = Math.min(layout.screenW - 96, 280);
+    const cardH = 176;
+    drawCard(
+      ctx,
+      { x: cx - cardW / 2, y: cy - cardH / 2, w: cardW, h: cardH },
+      theme,
+      { radius: 16 }
+    );
+    fillCircle(ctx, cx, cy - 40, 24, withAlpha(theme.textUser, 0.14));
+    drawIcon(ctx, 'play', cx + 1, cy - 40, 22, theme.textUser);
+    drawText(ctx, '已暂停', cx, cy + 12, {
+      size: FONT.lg,
+      color: theme.textGiven,
       weight: 'bold',
       align: 'center',
       baseline: 'middle',
     });
-    drawText(ctx, '点击任意位置继续', cx, cy + 20, {
-      size: 14,
-      color: '#DDDDDD',
+    drawText(ctx, '点击任意位置继续', cx, cy + 42, {
+      size: FONT.xs,
+      color: theme.lineBold,
       align: 'center',
       baseline: 'middle',
     });

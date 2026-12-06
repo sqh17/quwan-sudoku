@@ -9,6 +9,8 @@ import { Scene, type SceneContext } from './Scene';
 import type { LevelBank } from '../managers/LevelBank';
 import { loadLevelBank } from '../managers/LevelBank';
 import { clear, drawText, fillRoundRect } from '../ui/draw';
+import { drawButton, onColor, withAlpha } from '../ui/components';
+import { drawIcon } from '../ui/icons';
 import { getTheme } from '../ui/theme';
 import { RADIUS, FONT } from '../utils/layout';
 import { log } from '../utils/platform';
@@ -67,32 +69,44 @@ export class LoadingScene extends Scene {
     clear(ctx, screenW, screenH, theme.bg);
 
     const cx = screenW / 2;
+    const accent = theme.textUser;
 
-    // Logo
-    drawText(ctx, '趣玩数独', cx, screenH * 0.36, {
-      size: 36,
+    // 品牌标记
+    const markSize = 76;
+    const markY = screenH * 0.28;
+    fillRoundRect(ctx, cx - markSize / 2, markY, markSize, markSize, 22, accent);
+    drawIcon(ctx, 'grid', cx, markY + markSize / 2, 40, onColor(accent));
+
+    drawText(ctx, '趣玩数独', cx, markY + markSize + 38, {
+      size: 34,
       color: theme.textGiven,
       weight: 'bold',
       align: 'center',
       baseline: 'middle',
     });
-    drawText(ctx, '每天一道，越玩越清醒', cx, screenH * 0.36 + 40, {
+    drawText(ctx, '每天一道，越玩越清醒', cx, markY + markSize + 70, {
       size: FONT.sm,
-      color: theme.textGiven,
+      color: withAlpha(theme.textGiven, 0.58),
       align: 'center',
       baseline: 'middle',
     });
 
     if (this.state === 'loading') {
       // 进度条
-      const barW = Math.min(screenW - 120, 220);
-      const barH = 6;
+      const barW = Math.min(screenW - 96, 240);
+      const barH = 8;
       const barX = (screenW - barW) / 2;
       const barY = screenH * 0.58;
-      fillRoundRect(ctx, barX, barY, barW, barH, 3, theme.line);
-      fillRoundRect(ctx, barX, barY, barW * this.progress, barH, 3, theme.textUser);
+      fillRoundRect(ctx, barX, barY, barW, barH, 4, withAlpha(theme.lineBold, 0.16));
+      fillRoundRect(ctx, barX, barY, barW * this.progress, barH, 4, accent);
+      drawText(ctx, '正在准备题库…', cx, barY + 24, {
+        size: FONT.xs,
+        color: theme.lineBold,
+        align: 'center',
+        baseline: 'middle',
+      });
     } else if (this.state === 'error') {
-      drawText(ctx, this.errorMsg, cx, screenH * 0.52, {
+      drawText(ctx, this.errorMsg, cx, screenH * 0.54, {
         size: FONT.md,
         color: theme.err,
         align: 'center',
@@ -100,29 +114,27 @@ export class LoadingScene extends Scene {
       });
 
       // 重试按钮
-      const btnW = 140;
-      const btnH = 44;
-      this.retryRect = { x: (screenW - btnW) / 2, y: screenH * 0.6, w: btnW, h: btnH };
-      fillRoundRect(ctx, this.retryRect.x, this.retryRect.y, btnW, btnH, RADIUS.md, theme.btn);
-      drawText(ctx, '点击重试', cx, this.retryRect.y + btnH / 2, {
-        size: FONT.md,
-        color: theme.textGiven,
-        align: 'center',
-        baseline: 'middle',
+      const btnW = 148;
+      const btnH = 48;
+      this.retryRect = { x: (screenW - btnW) / 2, y: screenH * 0.62, w: btnW, h: btnH };
+      drawButton(ctx, this.retryRect, '重新加载', theme, {
+        variant: 'primary',
+        icon: 'spark',
+        radius: RADIUS.md,
       });
     }
 
     // 适龄提示（§1.1：8+）
     drawText(ctx, '适龄提示：8+', cx, screenH - layout.safeBottom - 32, {
       size: FONT.xs,
-      color: theme.textGiven,
+      color: withAlpha(theme.textGiven, 0.68),
       align: 'center',
       baseline: 'middle',
     });
     // 底部说明
     drawText(ctx, '本游戏不含内购，适合 8 岁以上玩家', cx, screenH - layout.safeBottom - 14, {
-      size: 11,
-      color: theme.lineBold,
+      size: FONT.xs,
+      color: withAlpha(theme.lineBold, 0.84),
       align: 'center',
       baseline: 'middle',
     });
