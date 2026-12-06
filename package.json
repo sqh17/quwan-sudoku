@@ -1,0 +1,26 @@
+{
+  "name": "quwan-sudoku",
+  "version": "0.1.0",
+  "private": true,
+  "description": "趣玩数独 - 微信小游戏",
+  "scripts": {
+    "regress": "tsx tools/regress.ts",
+    "check:explain": "tsx tools/check-explain.ts",
+    "check:daily": "tsx tools/check-daily.ts",
+    "check:board": "tsx tools/check-board.ts",
+    "smoke": "tsx tools/smoke.ts",
+    "verify": "npm run typecheck && npm run regress && npm run check:explain && npm run check:daily && npm run check:board && npm run smoke",
+    "typecheck": "tsc --noEmit",
+    "build": "node tools/build.mjs",
+    "build:dev": "node tools/build.mjs --dev",
+    "watch": "node tools/build.mjs --watch",
+    "perf": "tsx tools/dev/perf.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "esbuild": "^0.24.2",
+    "miniprogram-api-typings": "^4.0.5",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}

@@ -1,0 +1,204 @@
+/**
+ * 通关结算弹窗 —— 对齐规格书 §5.7 / §10.2
+ *
+ * 展示内容随模式变化：
+ *  - 主线：用时（大字）、个人最佳对比、难度、下一局/返回
+ *  - 每日：用时 + 连续天数 + 「明日再来」
+ *  - 同题挑战：对手用时对比（"你 01:05，快于对手 13 秒！"）
+ *
+ * 文案白名单（§10.1 的约束同样适用于弹窗）：
+ * 允许「本局用时」「刷新个人最佳纪录」「个人最佳」「累计攻克 X 天」
+ * 禁止「击败 XX% 玩家」「全服排名」「分享得 XX」
+ */
+
+import type { Theme } from '../ui/theme';
+import type { Ctx } from '../ui/draw';
+import { dim, drawText, fillRoundRect, measureText } from '../ui/draw';
+import type { Layout } from '../utils/layout';
+import { RADIUS, FONT } from '../utils/layout';
+import { formatTime } from '../utils/time';
+
+export interface WinInfo {
+  mode: 'MAIN' | 'DAILY' | 'CHALLENGE';
+  difficultyLabel: string;
+  elapsedSeconds: number;
+  /** 上一次的个人最佳（0 表示首次通关） */
+  prevBestSeconds: number;
+  /** 本次是否刷新纪录 */
+  isNewBest: boolean;
+  /** 每日模式：连续天数 */
+  streak?: number;
+  /** 挑战模式：对手用时 */
+  opponentSeconds?: number;
+  /** 是否首次通关该题（false 表示重玩） */
+  isFirstClear: boolean;
+}
+
+export type WinAction = 'next' | 'home' | 'retry' | 'share';
+
+interface Button {
+  action: WinAction;
+  label: string;
+  primary: boolean;
+  rect: { x: number; y: number; w: number; h: number };
+}
+
+export class WinModal {
+  private buttons: Button[] = [];
+  private info: WinInfo | null = null;
+
+  show(info: WinInfo): void {
+    this.info = info;
+  }
+
+  hide(): void {
+    this.info = null;
+    this.buttons = [];
+  }
+
+  get visible(): boolean {
+    return this.info !== null;
+  }
+
+  draw(ctx: Ctx, layout: Layout, theme: Theme): void {
+    if (!this.info) return;
+    const { screenW, screenH } = layout;
+
+    dim(ctx, screenW, screenH, 0.55);
+
+    const cardW = Math.min(screenW - 64, 340);
+    const cardH = this.info.mode === 'CHALLENGE' ? 330 : 310;
+    const cardX = (screenW - cardW) / 2;
+    const cardY = (screenH - cardH) / 2;
+    const cx = screenW / 2;
+
+    fillRoundRect(ctx, cardX, cardY, cardW, cardH, RADIUS.lg, theme.surface);
+
+    // 标题
+    drawText(ctx, '通关！', cx, cardY + 42, {
+      size: FONT.lg,
+      color: theme.textGiven,
+      weight: 'bold',
+      align: 'center',
+      baseline: 'middle',
+    });
+    drawText(ctx, this.info.difficultyLabel, cx, cardY + 70, {
+      size: FONT.sm,
+      color: theme.lineBold,
+      align: 'center',
+      baseline: 'middle',
+    });
+
+    // 用时（大字，font-xl）
+    drawText(ctx, formatTime(this.info.elapsedSeconds), cx, cardY + 120, {
+      size: FONT.xl + 8,
+      color: theme.textUser,
+      weight: 'bold',
+      align: 'center',
+      baseline: 'middle',
+    });
+
+    // 副文案
+    let subY = cardY + 162;
+    const sub = this.subtitle();
+    for (const line of sub) {
+      drawText(ctx, line, cx, subY, {
+        size: FONT.sm,
+        color: line.includes('刷新') ? theme.err : theme.lineBold,
+        weight: line.includes('刷新') ? 'bold' : 'normal',
+        align: 'center',
+        baseline: 'middle',
+      });
+      subY += 22;
+    }
+
+    // 按钮
+    this.buttons = [];
+    const btnH = 48;
+    const btnGap = 12;
+    const padX = 20;
+    const innerW = cardW - padX * 2;
+
+    if (this.info.mode === 'DAILY') {
+      // 每日：单个「返回大厅」
+      const y = cardY + cardH - padX - btnH;
+      this.buttons.push({
+        action: 'home',
+        label: '返回大厅',
+        primary: true,
+        rect: { x: cardX + padX, y, w: innerW, h: btnH },
+      });
+    } else {
+      // 主线/挑战：并排两个
+      const y = cardY + cardH - padX - btnH;
+      const halfW = (innerW - btnGap) / 2;
+      this.buttons.push({
+        action: this.info.mode === 'CHALLENGE' ? 'retry' : 'next',
+        label: this.info.mode === 'CHALLENGE' ? '再来一局' : '下一局',
+        primary: true,
+        rect: { x: cardX + padX, y, w: halfW, h: btnH },
+      });
+      this.buttons.push({
+        action: 'home',
+        label: '返回大厅',
+        primary: false,
+        rect: { x: cardX + padX + halfW + btnGap, y, w: halfW, h: btnH },
+      });
+    }
+
+    for (const b of this.buttons) {
+      fillRoundRect(ctx, b.rect.x, b.rect.y, b.rect.w, b.rect.h, RADIUS.md, b.primary ? theme.textUser : theme.btn);
+      drawText(ctx, b.label, b.rect.x + b.rect.w / 2, b.rect.y + b.rect.h / 2, {
+        size: FONT.md,
+        color: b.primary ? '#FFFFFF' : theme.textGiven,
+        weight: b.primary ? 'bold' : 'normal',
+        align: 'center',
+        baseline: 'middle',
+      });
+    }
+  }
+
+  /** 副文案：按模式生成，全部落在白名单内 */
+  private subtitle(): string[] {
+    if (!this.info) return [];
+    const out: string[] = [];
+    const { mode, prevBestSeconds, isNewBest, streak, opponentSeconds, elapsedSeconds } = this.info;
+
+    if (mode === 'CHALLENGE' && opponentSeconds !== undefined) {
+      const diff = opponentSeconds - elapsedSeconds;
+      if (diff > 0) out.push(`你 ${formatTime(elapsedSeconds)}，快于对手 ${diff} 秒！`);
+      else if (diff < 0) out.push(`慢于对手 ${-diff} 秒，再来一局？`);
+      else out.push(`与对手打平，${formatTime(elapsedSeconds)}`);
+      return out;
+    }
+
+    if (isNewBest) {
+      if (prevBestSeconds > 0) out.push(`刷新个人最佳纪录！（原 ${formatTime(prevBestSeconds)}）`);
+      else out.push('首次通关，已记录为个人最佳');
+    } else if (prevBestSeconds > 0) {
+      out.push(`个人最佳 ${formatTime(prevBestSeconds)}`);
+    }
+
+    if (mode === 'DAILY' && streak !== undefined && streak > 0) {
+      out.push(`累计攻克 ${streak} 天每日挑战`);
+    }
+    return out;
+  }
+
+  /** 命中测试；返回 null 表示点在弹窗内但非按钮（消费掉，防穿透） */
+  hitTest(x: number, y: number): { action: WinAction | null } | null {
+    if (!this.info) return null;
+    for (const b of this.buttons) {
+      const r = b.rect;
+      if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) {
+        return { action: b.action };
+      }
+    }
+    return { action: null };
+  }
+}
+
+/** 供外部测量用（调试） */
+export function measureWinCard(ctx: Ctx, text: string): number {
+  return measureText(ctx, text, FONT.sm);
+}

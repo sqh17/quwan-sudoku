@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "module": "CommonJS",
+    "moduleResolution": "node",
+    "types": ["node"]
+  },
+  "include": ["tools/**/*.ts", "src/**/*.ts"],
+  "exclude": ["node_modules", "dist", "openDataContext"]
+}
