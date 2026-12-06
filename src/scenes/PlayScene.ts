@@ -129,6 +129,14 @@ export class PlayScene extends Scene {
       if (snap && snap.levelId === p.level.id) {
         this.board.restore(snap);
         this.timer.restore(snap.elapsedSeconds);
+        // 兼容旧存档 / 异常退出：满盘恢复后必须立即结算，
+        // 否则会停留在一个无法继续操作的已完成界面。
+        if (this.board.isFull && this.board.isSolved) {
+          this.onWin();
+          if (this.winInfo) this.winModal.show(this.winInfo);
+          this.ctx.markDirty();
+          return;
+        }
       } else {
         // 存档与题目不匹配（题库更新 / 被清理），当作新局
         this.timer.reset();
@@ -795,6 +803,8 @@ export class PlayScene extends Scene {
     const board = this.board;
     const p = this.payload;
     if (!board || !p) return;
+    // 已完成盘面不应再写成“可继续”的残局存档。
+    if (board.isFull && board.isSolved) return;
 
     const base = board.toSnapshotBase();
     saveBoard({

@@ -228,6 +228,8 @@ async function main(): Promise<void> {
     { drawBoard, drawHud, drawKeypad, drawToolbar },
     { WinModal },
     { ReviveModal },
+    { PlayScene },
+    { AdManager },
   ] = await Promise.all([
     import('../src/core/BoardModel'),
     import('../src/utils/layout'),
@@ -235,6 +237,8 @@ async function main(): Promise<void> {
     import('../src/ui/BoardRenderer'),
     import('../src/ui/WinModal'),
     import('../src/ui/ReviveModal'),
+    import('../src/scenes/PlayScene'),
+    import('../src/managers/AdManager'),
   ]);
   const intro = JSON.parse(
     fs.readFileSync(path.join(ROOT, 'assets/levels/intro.json'), 'utf8')
@@ -297,13 +301,56 @@ async function main(): Promise<void> {
   check('通关弹窗已渲染', uiText.includes('通关'), `实际文本=${uiText}`);
   check('复活弹窗已渲染', uiText.includes('红心用完了'), `实际文本=${uiText}`);
 
-  console.log('\n[4] 存储初始化');
+  console.log('\n[4] 已完成存档恢复');
+  storage.set('SAVED_BOARD_ENTRY', {
+    levelId: level.id,
+    difficulty: 'ENTRY',
+    size: level.size,
+    currentGrid: level.solution.split('').map(Number),
+    notesGrid: Array.from({ length: level.size * level.size }, () => []),
+    elapsedSeconds: 203,
+    heartsLeft: 0,
+    freeHintUsed: false,
+    savedAt: Date.now(),
+  });
+  const resumeScene = new PlayScene({
+    canvas: uiCtx.canvas as unknown as Canvas,
+    ctx: uiCtx,
+    layout: uiLayout,
+    markDirty: () => undefined,
+    goto: () => undefined,
+  });
+  const smokeBank = {
+    intro: intro.levels,
+    easy: [],
+    medium: [],
+    hard: [],
+    daily: { easy: [], medium: [], hard: [] },
+    version: '1',
+  };
+  resumeScene.onEnter({
+    bank: smokeBank,
+    mode: 'ENTRY',
+    level,
+    resume: true,
+    ads: new AdManager(),
+    onExit: () => undefined,
+    onNext: () => undefined,
+  });
+  check(
+    '满盘存档恢复后进入 WIN 状态',
+    resumeScene.debugState()?.subState === 'WIN',
+    `实际 ${resumeScene.debugState()?.subState}`
+  );
+  check('已完成存档不会继续保留', !storage.has('SAVED_BOARD_ENTRY'));
+
+  console.log('\n[5] 存储初始化');
   // main.ts 启动时会写 USER_PROFILE_V1
   await new Promise((r) => setTimeout(r, 50));
   const profileKeys = [...storage.keys()].filter((k) => k.includes('USER_PROFILE'));
   check('已写入用户档案', profileKeys.length > 0, `keys=${[...storage.keys()].join(',')}`);
 
-  console.log('\n[5] 连续跑 5 帧（模拟主循环稳定性）');
+  console.log('\n[6] 连续跑 5 帧（模拟主循环稳定性）');
   let frameErrors = 0;
   for (let i = 0; i < 5; i++) {
     const f = rafQueue.shift();
