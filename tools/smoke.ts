@@ -251,6 +251,7 @@ async function main(): Promise<void> {
     { WinModal },
     { ReviveModal },
     { SettingsModal },
+    { RankModal },
     { PlayScene },
     { AdManager },
     { defaultProfile },
@@ -263,6 +264,7 @@ async function main(): Promise<void> {
     import('../src/ui/WinModal'),
     import('../src/ui/ReviveModal'),
     import('../src/ui/SettingsModal'),
+    import('../src/ui/RankModal'),
     import('../src/scenes/PlayScene'),
     import('../src/managers/AdManager'),
     import('../src/managers/Storage'),
@@ -327,6 +329,10 @@ async function main(): Promise<void> {
     settingsModal.show(settingsProfile);
     settingsModal.draw(uiCtx, uiLayout, theme);
 
+    const rankModal = new RankModal();
+    rankModal.show();
+    rankModal.draw(uiCtx, uiLayout, theme);
+
     audio.sync(settingsProfile);
     audio.play('tap');
   } catch (e) {
@@ -338,6 +344,7 @@ async function main(): Promise<void> {
   check('通关弹窗已渲染', uiText.includes('通关'), `实际文本=${uiText}`);
   check('复活弹窗已渲染', uiText.includes('红心用完了'), `实际文本=${uiText}`);
   check('设置弹窗已渲染', uiText.includes('设置') && uiText.includes('外观主题'), `实际文本=${uiText}`);
+  check('排行榜降级状态已渲染', uiText.includes('好友排行榜') && uiText.includes('排行榜暂不可用'), `实际文本=${uiText}`);
   check('音效播放器已复用并播放 tap', audioPlays.some((src) => src.endsWith('tap.m4a')));
   const beforeMute = audioPlays.length;
   audio.setSoundEnabled(false);

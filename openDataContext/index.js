@@ -18,8 +18,14 @@
 var sharedCanvas = wx.getSharedCanvas();
 var sharedCtx = sharedCanvas.getContext('2d');
 
-/** 最近一次收到的排行数据 */
-var lastRankData = null;
+var DEFAULT_THEME = {
+  bg: '#F5EFE0',
+  surface: '#FFFBF0',
+  cell: '#FFFDF7',
+  textGiven: '#3A3226',
+  lineBold: '#8B7355',
+  textUser: '#B5651D',
+};
 
 /**
  * 上报分数到微信云存储（好友排行榜的数据源）。
@@ -33,6 +39,9 @@ function reportScore(payload) {
   ];
   if (payload.dailyBest > 0) {
     kvList.push({ key: 'dailyBest', value: String(payload.dailyBest) });
+  }
+  if (payload.dailyDate) {
+    kvList.push({ key: 'dailyDate', value: payload.dailyDate });
   }
 
   wx.setUserCloudStorage({
@@ -53,89 +62,125 @@ function reportScore(payload) {
 function renderRank(options) {
   var width = (options && options.width) || sharedCanvas.width;
   var height = (options && options.height) || sharedCanvas.height;
+  var theme = (options && options.theme) || DEFAULT_THEME;
+  var tab = options && options.tab === 'daily' ? 'daily' : 'total';
+  var todayDate = (options && options.todayDate) || '';
 
   sharedCtx.clearRect(0, 0, width, height);
 
   wx.getFriendCloudStorage({
-    keyList: ['totalCleared'],
+    keyList: tab === 'daily' ? ['dailyBest', 'dailyDate'] : ['totalCleared'],
     success: function (res) {
       var list = (res.data || []).slice();
-      list.sort(function (a, b) {
-        return scoreOf(b) - scoreOf(a);
-      });
-      lastRankData = list.slice(0, 20);
-      drawRank(lastRankData, width, height);
+      if (tab === 'daily') {
+        list = list.filter(function (u) {
+          return valueOf(u, 'dailyDate') === todayDate && valueOf(u, 'dailyBest') > 0;
+        });
+        list.sort(function (a, b) {
+          return valueOf(a, 'dailyBest') - valueOf(b, 'dailyBest');
+        });
+      } else {
+        list.sort(function (a, b) {
+          return valueOf(b, 'totalCleared') - valueOf(a, 'totalCleared');
+        });
+      }
+      drawRank(list.slice(0, 50), width, height, tab, theme);
     },
     fail: function (err) {
       console.warn('[odc] 拉取好友数据失败', err);
-      drawMessage('排行榜暂不可用', width, height);
+      drawMessage('排行榜暂不可用', width, height, theme);
     },
   });
 }
 
-function scoreOf(user) {
+function valueOf(user, key) {
   var kv = (user.KVDataList || []).filter(function (d) {
-    return d.key === 'totalCleared';
+    return d.key === key;
   })[0];
-  return kv ? parseInt(kv.value, 10) || 0 : 0;
+  return kv ? kv.value : '';
 }
 
-function drawRank(list, width, height) {
-  sharedCtx.fillStyle = '#F5EFE0';
+function numberValue(user, key) {
+  return parseInt(valueOf(user, key), 10) || 0;
+}
+
+function drawRank(list, width, height, tab, theme) {
+  sharedCtx.fillStyle = theme.bg;
   sharedCtx.fillRect(0, 0, width, height);
 
-  sharedCtx.fillStyle = '#3A3226';
+  sharedCtx.fillStyle = theme.textGiven;
   sharedCtx.font = 'bold 16px sans-serif';
   sharedCtx.textAlign = 'center';
   sharedCtx.textBaseline = 'middle';
-  sharedCtx.fillText('好友通关榜', width / 2, 24);
+  sharedCtx.fillText(tab === 'daily' ? '好友今日用时榜' : '好友通关榜', width / 2, 24);
 
   if (list.length === 0) {
-    drawMessage('还没有好友数据', width, height);
+    drawMessage(tab === 'daily' ? '今天还没有好友完成挑战' : '还没有好友数据', width, height, theme);
     return;
   }
 
   sharedCtx.font = '13px sans-serif';
   sharedCtx.textAlign = 'left';
-  var top = 56;
-  var rowH = 32;
+  var top = 58;
+  var rowH = 42;
 
   for (var i = 0; i < list.length && top + i * rowH < height - 8; i++) {
     var u = list[i];
     var y = top + i * rowH;
 
-    sharedCtx.fillStyle = i < 3 ? '#B5651D' : '#8B7355';
-    sharedCtx.fillText(String(i + 1), 16, y);
+    sharedCtx.fillStyle = i < 3 ? theme.textUser : theme.lineBold;
+    sharedCtx.textAlign = 'center';
+    sharedCtx.fillText(String(i + 1), 18, y);
 
     // 头像
     if (u.avatarUrl) {
       try {
-        var img = wx.createImage();
-        img.src = u.avatarUrl;
-        sharedCtx.drawImage(img, 34, y - 12, 24, 24);
+        (function (avatarUrl, rowY) {
+          var img = wx.createImage();
+          img.onload = function () {
+            sharedCtx.drawImage(img, 34, rowY - 12, 24, 24);
+          };
+          img.src = avatarUrl;
+        })(u.avatarUrl, y);
       } catch (e) {
         /* 头像加载失败忽略 */
       }
     }
 
-    sharedCtx.fillStyle = '#3A3226';
+    sharedCtx.textAlign = 'left';
+    sharedCtx.fillStyle = theme.textGiven;
     sharedCtx.fillText(truncate(u.nickname || '玩家', 8), 66, y);
 
     sharedCtx.textAlign = 'right';
-    sharedCtx.fillStyle = '#B5651D';
-    sharedCtx.fillText(String(scoreOf(u)), width - 16, y);
+    sharedCtx.fillStyle = theme.textUser;
+    sharedCtx.fillText(
+      tab === 'daily'
+        ? formatTime(numberValue(u, 'dailyBest'))
+        : String(numberValue(u, 'totalCleared')),
+      width - 16,
+      y
+    );
     sharedCtx.textAlign = 'left';
   }
 }
 
-function drawMessage(text, width, height) {
-  sharedCtx.fillStyle = '#F5EFE0';
+function drawMessage(text, width, height, theme) {
+  var colors = theme || DEFAULT_THEME;
+  sharedCtx.fillStyle = colors.bg;
   sharedCtx.fillRect(0, 0, width, height);
-  sharedCtx.fillStyle = '#8B7355';
+  sharedCtx.fillStyle = colors.lineBold;
   sharedCtx.font = '14px sans-serif';
   sharedCtx.textAlign = 'center';
   sharedCtx.textBaseline = 'middle';
   sharedCtx.fillText(text, width / 2, height / 2);
+}
+
+function formatTime(seconds) {
+  var s = Math.max(0, parseInt(seconds, 10) || 0);
+  var minutes = Math.floor(s / 60);
+  var remain = s % 60;
+  return (minutes < 10 ? '0' + minutes : String(minutes)) + ':' +
+    (remain < 10 ? '0' + remain : String(remain));
 }
 
 function truncate(s, max) {

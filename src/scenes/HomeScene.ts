@@ -31,6 +31,7 @@ import { clear, drawText, fillCircle, fillRoundRect, measureText } from '../ui/d
 import { drawButton, drawCard, onColor, withAlpha } from '../ui/components';
 import { drawIcon } from '../ui/icons';
 import { SettingsModal, type SettingsAction } from '../ui/SettingsModal';
+import { RankModal, type RankAction } from '../ui/RankModal';
 import { getTheme, type ThemeId } from '../ui/theme';
 import { RADIUS, FONT, SPACING } from '../utils/layout';
 import { formatTime, todayStr } from '../utils/time';
@@ -45,7 +46,7 @@ export interface HomePayload {
 }
 
 interface HitArea {
-  kind: 'tab' | 'daily' | 'continue' | 'start' | 'settings';
+  kind: 'tab' | 'daily' | 'continue' | 'start' | 'settings' | 'rank';
   difficulty?: Difficulty;
   rect: { x: number; y: number; w: number; h: number };
 }
@@ -74,6 +75,7 @@ export class HomeScene extends Scene {
   private hits: HitArea[] = [];
   private payload: HomePayload | null = null;
   private settingsModal = new SettingsModal();
+  private rankModal = new RankModal();
 
   constructor(ctx: SceneContext) {
     super('HOME', ctx);
@@ -83,7 +85,18 @@ export class HomeScene extends Scene {
     this.payload = payload as HomePayload;
     this.bank = this.payload.bank;
     this.profile = loadProfile();
+    this.settingsModal.hide();
+    this.rankModal.hide();
     this.ctx.markDirty();
+  }
+
+  onExit(): void {
+    this.settingsModal.hide();
+    this.rankModal.hide();
+  }
+
+  onTick(): void {
+    if (this.rankModal.needsRefresh) this.ctx.markDirty();
   }
 
   draw(): void {
@@ -119,6 +132,9 @@ export class HomeScene extends Scene {
     const settingsRect = { x: screenW - 56, y: markY + 2, w: 44, h: 44 };
     drawIcon(ctx, 'settings', settingsRect.x + 22, settingsRect.y + 22, 20, withAlpha(theme.textGiven, 0.68));
     this.hits.push({ kind: 'settings', rect: settingsRect });
+    const rankRect = { x: screenW - 100, y: markY + 2, w: 44, h: 44 };
+    drawIcon(ctx, 'trophy', rankRect.x + 22, rankRect.y + 22, 20, withAlpha(theme.textGiven, 0.68));
+    this.hits.push({ kind: 'rank', rect: rankRect });
 
     if (IS_DEV) {
       const devLabel = entryProgress
@@ -342,12 +358,18 @@ export class HomeScene extends Scene {
     this.hits.push({ kind: 'start', difficulty: d, rect: btnRect });
 
     if (this.settingsModal.isVisible) this.settingsModal.draw(ctx, layout, theme);
+    if (this.rankModal.isVisible) this.rankModal.draw(ctx, layout, theme);
   }
 
   onTouchStart(x: number, y: number): boolean {
     if (this.settingsModal.isVisible) {
       const action = this.settingsModal.hitTest(x, y);
       if (action) this.handleSettings(action);
+      return true;
+    }
+    if (this.rankModal.isVisible) {
+      const action = this.rankModal.hitTest(x, y);
+      if (action) this.handleRank(action);
       return true;
     }
     // 逆序遍历，后画的在上层
@@ -381,9 +403,15 @@ export class HomeScene extends Scene {
         break;
       case 'settings':
         if (this.profile) {
+          this.rankModal.hide();
           this.settingsModal.show(this.profile);
           this.ctx.markDirty();
         }
+        break;
+      case 'rank':
+        this.settingsModal.hide();
+        this.rankModal.show();
+        this.ctx.markDirty();
         break;
     }
   }
@@ -433,6 +461,16 @@ export class HomeScene extends Scene {
     saveProfile(profile);
     this.profile = profile;
     this.settingsModal.updateProfile(profile);
+    this.ctx.markDirty();
+  }
+
+  private handleRank(action: RankAction): void {
+    this.ctx.audio.play('tap');
+    if (action.type === 'close') {
+      this.rankModal.hide();
+    } else {
+      this.rankModal.setTab(action.tab);
+    }
     this.ctx.markDirty();
   }
 }

@@ -665,7 +665,7 @@ export class PlayScene extends Scene {
     saveProfile(profile);
 
     // 6. 上报开放数据域（MVP 阶段先留桩，§11）
-    this.reportScore(profile.totalCleared, isDaily ? elapsed : 0);
+    this.reportScore(profile.totalCleared, isDaily ? elapsed : 0, p.dateStr);
 
     // 7. 清除该难度存档
     clearBoard(p.mode);
@@ -691,7 +691,7 @@ export class PlayScene extends Scene {
   }
 
   /** 开放数据域上报（§11）；失败静默，不影响主流程 */
-  private reportScore(totalCleared: number, dailyBest: number): void {
+  private reportScore(totalCleared: number, dailyBest: number, dailyDate?: string): void {
     try {
       const odc = wx.getOpenDataContext?.();
       if (!odc) return;
@@ -699,6 +699,7 @@ export class PlayScene extends Scene {
         type: 'report',
         totalCleared,
         dailyBest,
+        dailyDate,
         ts: Date.now(),
       });
     } catch (e) {

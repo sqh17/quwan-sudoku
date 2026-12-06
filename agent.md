@@ -17,7 +17,8 @@
 - 已完成：**Canvas 视觉组件体系**——卡片/按钮/阴影/自动对比色、矢量图标、大厅/加载页/棋盘页/弹窗统一视觉层级。
 - 已完成：**设置页**——主题选择、暗色/原木广告解锁、音效开关、震动开关；对局震动遵循用户设置。
 - 已完成：**7 个真实短音效**——统一由 `AudioHaptic` 预创建并复用，已接入大厅点击、选格、落子、错误、撤销、通关等事件。
-- 未开始：真实广告位 ID、开放数据域排行榜真机联调、埋点上报、发布流程。
+- 已完成：**开放数据域排行榜**——累计通关榜、今日用时榜、排序过滤、共享 Canvas 渲染和主域降级弹窗。
+- 未开始：真实广告位 ID、开放数据域排行榜真机双账号联调、埋点上报、发布流程。
 
 ### 代码结构
 
@@ -39,7 +40,7 @@ src/
 │   ├── LoadingScene.ts
 │   ├── HomeScene.ts         标题 + 四档难度 + 每日挑战入口
 │   └── PlayScene.ts         棋盘 / HUD / 工具栏 / 键盘 / 提示条 / 三个弹窗
-├── ui/                      theme / draw / BoardRenderer / WinModal / ReviveModal / SettingsModal
+├── ui/                      theme / draw / BoardRenderer / WinModal / ReviveModal / SettingsModal / RankModal
 ├── utils/                   layout / platform / time
 └── types/wx-game.d.ts       小游戏 Canvas 与 wx 游戏 API 补声明
 ```
@@ -48,12 +49,12 @@ src/
 
 | 产物 | 体积 |
 |---|---|
-| `game.js` | 77.4 KB（预算 400 KB 的 19%） |
+| `game.js` | 80.6 KB（预算 400 KB 的 20%） |
 | `game.json` / `project.config.json` | < 1 KB |
-| `openDataContext/index.js` | 4.6 KB |
+| `openDataContext/index.js` | 6.1 KB |
 | `assets/levels/*.json`（5 个） | 277 KB |
 | 音效（7 个 m4a） | 39 KB |
-| **合计** | **399 KB（主包上限 4 MB 的 9.7%）** |
+| **合计** | **404 KB（主包上限 4 MB 的 9.9%）** |
 
 ## 常用验证
 
@@ -67,6 +68,7 @@ npm run regress          # 1,364 题逐题比对 maxLevel
 npm run check:explain    # 模板数量 / 占位符 / 实跑 / 中文量词
 npm run check:daily      # 364 天映射、星期难度、跨年边界、池不重复
 npm run check:entry      # 入门 20 + 40 教学线、练习池、阶段切换
+npm run check:rank       # 开放数据域累计榜/今日榜排序与过滤
 npm run check:board      # BoardModel 规则（输入/红心/撤销/笔记/存档往返）
 npm run smoke            # Node 里 mock wx + Canvas，跑「启动→大厅→渲染」
 npm run perf             # 性能测试
