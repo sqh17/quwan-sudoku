@@ -69,6 +69,11 @@ BUCKETS = {
                "stop_givens": None, "size_quota": None},
 }
 
+ENTRY_TUTORIAL = {
+    4: {"count": 20, "stop_givens": 10},
+    6: {"count": 40, "stop_givens": 24},
+}
+
 
 # ----------------------------------------------------------------------------
 # 基础工具
@@ -546,6 +551,20 @@ def make_puzzle(board: Board, rng, stop_givens=None):
     return puzzle, solution, max_level
 
 
+def make_tutorial_puzzle(board: Board, rng, stop_givens, used):
+    """生成一道人类求解器只需 L1 的教学题。"""
+    solution = board.generate_full(rng)
+    puzzle = dig(board, solution, rng, stop_givens=stop_givens)
+    got = human_solve(board, puzzle)
+    if got is None or got[0] != 1:
+        return None
+    key = to_str(puzzle)
+    if key in used:
+        return None
+    used.add(key)
+    return puzzle, solution
+
+
 def classify(size, max_level):
     for name, cfg in BUCKETS.items():
         if size in cfg["sizes"] and max_level in cfg["levels"]:
@@ -728,12 +747,69 @@ def verify_file(path: Path):
         sizes = [lv.get("size") for lv in levels]
         if sizes != sorted(sizes):
             problems.append("intro.json: 4×4 必须全部排在 6×6 之前")
-        if sizes.count(4) < 20:
+        if sizes.count(4) < ENTRY_TUTORIAL[4]["count"]:
             problems.append("intro.json: 4×4 教学题不足 20 道")
-        if sizes.count(6) < 40:
+        if sizes.count(6) < ENTRY_TUTORIAL[6]["count"]:
             problems.append("intro.json: 6×6 教学题不足 40 道")
+        tutorial4 = [lv for lv in levels if lv["size"] == 4][:ENTRY_TUTORIAL[4]["count"]]
+        tutorial6 = [lv for lv in levels if lv["size"] == 6][:ENTRY_TUTORIAL[6]["count"]]
+        if any(lv["maxLevel"] != 1 for lv in tutorial4):
+            problems.append("intro.json: 前 20 道 4×4 教学题必须全部是 L1")
+        if any(lv["maxLevel"] != 1 for lv in tutorial6):
+            problems.append("intro.json: 前 40 道 6×6 教学题必须全部是 L1")
 
     return ok, len(levels), problems
+
+
+def upgrade_entry_tutorial(path: Path, seed: int):
+    """保留 ID，替换入门教学题为 L1，并保持 4×4 → 6×6 顺序。"""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    levels = data["levels"]
+    levels.sort(key=lambda lv: (lv["size"], int(lv["id"].split("_")[-1])))
+
+    tutorial4 = [lv for lv in levels if lv["size"] == 4][:ENTRY_TUTORIAL[4]["count"]]
+    tutorial6 = [lv for lv in levels if lv["size"] == 6][:ENTRY_TUTORIAL[6]["count"]]
+    if len(tutorial4) < ENTRY_TUTORIAL[4]["count"] or len(tutorial6) < ENTRY_TUTORIAL[6]["count"]:
+        raise RuntimeError("intro.json 中的 4×4 / 6×6 数量不足，无法生成教学题")
+
+    replace_ids = {lv["id"] for lv in tutorial4 + tutorial6}
+    used = {lv["puzzle"] for lv in levels if lv["id"] not in replace_ids}
+    for name in ("easy", "medium", "hard", "daily"):
+        p = path.parent / f"{name}.json"
+        if not p.exists():
+            continue
+        other = json.loads(p.read_text(encoding="utf-8"))
+        if "pools" in other:
+            used.update(lv["puzzle"] for pool in other["pools"].values() for lv in pool)
+        else:
+            used.update(lv["puzzle"] for lv in other.get("levels", []))
+
+    rng = random.Random(seed ^ 0x45A17)
+    boards = {4: Board(4), 6: Board(6)}
+    stats = {}
+    for size, tutorial in ((4, tutorial4), (6, tutorial6)):
+        stop = ENTRY_TUTORIAL[size]["stop_givens"]
+        attempts = 0
+        made = 0
+        while made < len(tutorial) and attempts < 100000:
+            attempts += 1
+            got = make_tutorial_puzzle(boards[size], rng, stop, used)
+            if got is None:
+                continue
+            puzzle, solution = got
+            target = tutorial[made]
+            target["puzzle"] = to_str(puzzle)
+            target["solution"] = to_str(solution)
+            target["maxLevel"] = 1
+            made += 1
+        if made != len(tutorial):
+            raise RuntimeError(f"{size}×{size} 教学题生成不足：{made}/{len(tutorial)}")
+        stats[size] = {"count": made, "attempts": attempts, "stopGivens": stop}
+
+    levels.sort(key=lambda lv: (lv["size"], int(lv["id"].split("_")[-1])))
+    data["levels"] = levels
+    path.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    return stats
 
 
 def verify_cross_file(d: Path):
@@ -768,6 +844,11 @@ def main():
     ap.add_argument("--seed", type=int, default=None)
     ap.add_argument("--out", default="assets/levels")
     ap.add_argument("--verify", metavar="DIR", help="仅校验已有题库")
+    ap.add_argument(
+        "--upgrade-entry-tutorial",
+        action="store_true",
+        help="保留 ID，将入门前 20 道 4×4 与前 40 道 6×6 升级为 L1 教学题",
+    )
     args = ap.parse_args()
 
     if args.verify:
@@ -808,6 +889,22 @@ def main():
 
         ok_all = total_ok == total and not dup
         return 0 if ok_all else 1
+
+    if args.upgrade_entry_tutorial:
+        out_dir = Path(args.out)
+        seed = args.seed if args.seed is not None else int(time.time())
+        path = out_dir / "intro.json"
+        print(f"seed = {seed}")
+        stats = upgrade_entry_tutorial(path, seed)
+        print(
+            f"入门教学题已升级：4×4 {stats[4]['count']} 道 / "
+            f"6×6 {stats[6]['count']} 道"
+        )
+        ok, cnt, probs = verify_file(path)
+        uniq, dup = verify_cross_file(out_dir)
+        print(f"intro.json: {ok}/{cnt} 通过  {'OK' if not probs else f'FAIL({len(probs)})'}")
+        print(f"跨文件去重: {'OK' if not dup else f'FAIL({len(dup)})'} —— {uniq} 题")
+        return 0 if not probs and not dup else 1
 
     if not args.all and not args.difficulty and not args.daily:
         ap.error("需指定 --all / --daily / --difficulty")

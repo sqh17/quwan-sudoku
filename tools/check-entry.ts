@@ -12,8 +12,14 @@ import {
   getEntryProgress,
   pickEntryLevel,
 } from '../src/managers/EntryPlan';
-import { defaultProfile, markCleared, type UserProfile } from '../src/managers/Storage';
+import { defaultProfile, isCleared, markCleared, type UserProfile } from '../src/managers/Storage';
 import type { Level, LevelBank } from '../src/managers/LevelBank';
+import {
+  getCompletedFixtureLevel,
+  makeCompletedSnapshot,
+  parseDevEntryStage,
+  prepareEntryStage,
+} from '../src/dev/DevFixtures';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 let failures = 0;
@@ -54,6 +60,8 @@ check(`4×4 教学 ${ENTRY_TUTORIAL_4X4_COUNT} 道`, plan.tutorial4.length === E
 check(`6×6 教学 ${ENTRY_TUTORIAL_6X6_COUNT} 道`, plan.tutorial6.length === ENTRY_TUTORIAL_6X6_COUNT);
 check('4×4 教学尺寸正确', plan.tutorial4.every((level) => level.size === 4));
 check('6×6 教学尺寸正确', plan.tutorial6.every((level) => level.size === 6));
+check('4×4 教学全部为 L1', plan.tutorial4.every((level) => level.maxLevel === 1));
+check('6×6 教学全部为 L1', plan.tutorial6.every((level) => level.maxLevel === 1));
 check('练习池为剩余 190 道', plan.practice.length === bank.intro.length - 60);
 
 const tutorialIds = new Set(plan.tutorial.map((level) => level.id));
@@ -87,6 +95,29 @@ check(
   '练习题目在练习池内',
   practice ? plan.practice.some((level) => level.id === practice.id) : false
 );
+
+console.log('\n[5] 开发版快进夹具');
+check('解析 4x4 阶段', parseDevEntryStage('4x4') === '4x4');
+check('解析 6x6 阶段', parseDevEntryStage('6x6') === '6x6');
+check('解析 practice 阶段', parseDevEntryStage('practice') === 'practice');
+check('拒绝非法阶段', parseDevEntryStage('hell') === null);
+
+const stage6Profile = prepareEntryStage(bank, defaultProfile(), '6x6');
+check(
+  '快进 6x6 后 4×4 教学已完成',
+  buildEntryPlan(bank).tutorial4.every((level) => isCleared(stage6Profile, level.id, 'ENTRY'))
+);
+check('快进 6x6 后阶段为 6x6', getEntryProgress(bank, stage6Profile).stage === '6x6');
+
+const practiceProfile = prepareEntryStage(bank, defaultProfile(), 'practice');
+check('快进练习后教学完成', getEntryProgress(bank, practiceProfile).tutorialDone);
+check('快进练习后阶段为 practice', getEntryProgress(bank, practiceProfile).stage === 'practice');
+
+const fixtureLevel = getCompletedFixtureLevel(bank, '6x6');
+check('完成存档取自 6×6 教学', fixtureLevel?.size === 6);
+const fixture = fixtureLevel ? makeCompletedSnapshot(fixtureLevel) : null;
+check('完成存档盘面等于 solution', fixture ? fixture.currentGrid.join('') === fixtureLevel?.solution : false);
+check('完成存档 notes 长度正确', fixture ? fixture.notesGrid.length === 36 : false);
 
 console.log('');
 if (failures > 0) {
