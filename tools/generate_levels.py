@@ -724,6 +724,15 @@ def verify_file(path: Path):
             continue
         ok += 1
 
+    if path.stem == "intro":
+        sizes = [lv.get("size") for lv in levels]
+        if sizes != sorted(sizes):
+            problems.append("intro.json: 4×4 必须全部排在 6×6 之前")
+        if sizes.count(4) < 20:
+            problems.append("intro.json: 4×4 教学题不足 20 道")
+        if sizes.count(6) < 40:
+            problems.append("intro.json: 6×6 教学题不足 40 道")
+
     return ok, len(levels), problems
 
 
@@ -852,6 +861,9 @@ def main():
         print(f"\n>>> 生成 {name}（目标 {args.per_bucket} 题）")
         levels, attempts, rate, elapsed = build_bucket(
             name, args.per_bucket, rng, used=used)
+        if name == "intro":
+            # 教学线按 4×4 → 6×6，固定输出顺序，避免重新生成后退回混排。
+            levels.sort(key=lambda lv: (lv["size"], int(lv["id"].split("_")[-1])))
         stats[name] = {"count": len(levels), "attempts": attempts,
                        "hitRate": rate, "elapsed": elapsed}
 

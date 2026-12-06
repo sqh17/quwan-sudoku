@@ -17,6 +17,7 @@ import { HomeScene } from './scenes/HomeScene';
 import { PlayScene } from './scenes/PlayScene';
 import type { LevelBank } from './managers/LevelBank';
 import { levelsOf, findLevel } from './managers/LevelBank';
+import { pickEntryLevel } from './managers/EntryPlan';
 import type { BoardMode, Difficulty } from './managers/Storage';
 import {
   countCleared,
@@ -141,6 +142,9 @@ class Game {
   /** 选一道该难度下第一个未通关的题；全通关则随机 */
   private pickLevel(d: Difficulty) {
     const bank = this.bank!;
+    if (d === 'ENTRY') {
+      return pickEntryLevel(bank, loadProfile());
+    }
     const pool = levelsOf(bank, d);
     if (pool.length === 0) return null;
     const profile = loadProfile();
