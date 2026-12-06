@@ -26,7 +26,9 @@ import type { LevelBank } from '../managers/LevelBank';
 import { levelsOf } from '../managers/LevelBank';
 import type { Difficulty, UserProfile } from '../managers/Storage';
 import { countCleared, loadBoard, loadProfile } from '../managers/Storage';
-import { clear, drawText, fillRoundRect } from '../ui/draw';
+import { clear, drawText, fillCircle, fillRoundRect } from '../ui/draw';
+import { drawButton, drawCard, onColor, withAlpha } from '../ui/components';
+import { drawIcon } from '../ui/icons';
 import { getTheme } from '../ui/theme';
 import { RADIUS, FONT, SPACING } from '../utils/layout';
 import { formatTime, todayStr } from '../utils/time';
@@ -51,6 +53,16 @@ const TABS: Array<{ id: Difficulty; label: string }> = [
   { id: 'HARD', label: '困难' },
 ];
 
+const DIFFICULTY_META: Record<
+  Difficulty,
+  { label: string; shape: string; technique: string; duration: string }
+> = {
+  ENTRY: { label: '入门', shape: '4×4 / 6×6', technique: 'L1-L2', duration: '约 30 秒-1 分钟' },
+  EASY: { label: '简单', shape: '9×9', technique: 'L1-L2', duration: '约 1-3 分钟' },
+  MEDIUM: { label: '中等', shape: '9×9', technique: 'L3-L4', duration: '约 3-8 分钟' },
+  HARD: { label: '困难', shape: '9×9', technique: 'L5', duration: '约 8-20 分钟' },
+};
+
 export class HomeScene extends Scene {
   private bank: LevelBank | null = null;
   private profile: UserProfile | null = null;
@@ -73,107 +85,179 @@ export class HomeScene extends Scene {
     const { ctx, layout } = this.ctx;
     const { screenW, screenH, safeTop } = layout;
     const theme = getTheme(this.profile?.currentTheme ?? 'paper');
+    const accent = theme.textUser;
     this.hits = [];
 
     clear(ctx, screenW, screenH, theme.bg);
 
     // ---- 顶部栏 ----
-    const titleY = safeTop + 44;
-    drawText(ctx, '趣玩数独', 24, titleY, {
+    const markSize = 40;
+    const markY = safeTop + 16;
+    fillRoundRect(ctx, 24, markY, markSize, markSize, 12, accent);
+    drawIcon(ctx, 'grid', 24 + markSize / 2, markY + markSize / 2, 20, onColor(accent));
+
+    const titleX = 24 + markSize + 12;
+    drawText(ctx, '趣玩数独', titleX, markY + 11, {
       size: 24,
       color: theme.textGiven,
       weight: 'bold',
       baseline: 'middle',
     });
+    drawText(ctx, '每天一道 · 保持专注', titleX, markY + 31, {
+      size: FONT.xs,
+      color: withAlpha(theme.textGiven, 0.56),
+      baseline: 'middle',
+    });
 
     // ---- 难度 Tab ----
-    const tabY = titleY + 48;
+    const tabY = markY + markSize + SPACING[4];
     const tabH = 40;
-    const tabGap = SPACING[2];
-    const tabW = (screenW - 48 - tabGap * 3) / 4;
+    const trackX = 24;
+    const trackW = screenW - 48;
+    const trackH = 48;
+    const trackRect = { x: trackX, y: tabY, w: trackW, h: trackH };
+    drawCard(ctx, trackRect, theme, {
+      radius: RADIUS.lg,
+      fill: withAlpha(theme.lineBold, theme.id === 'dark' ? 0.16 : 0.08),
+      shadow: false,
+    });
+
+    const tabGap = 4;
+    const tabPad = 4;
+    const tabW = (trackW - tabPad * 2 - tabGap * 3) / 4;
     for (let i = 0; i < TABS.length; i++) {
       const t = TABS[i];
-      const x = 24 + i * (tabW + tabGap);
+      const x = trackX + tabPad + i * (tabW + tabGap);
       const active = t.id === this.activeTab;
-      const rect = { x, y: tabY, w: tabW, h: tabH };
+      const rect = { x, y: tabY + tabPad, w: tabW, h: tabH };
       if (active) {
-        fillRoundRect(ctx, rect.x, rect.y, rect.w, rect.h, RADIUS.md, theme.btn);
+        ctx.save();
+        ctx.shadowColor = withAlpha(accent, 0.22);
+        ctx.shadowBlur = 8;
+        ctx.shadowOffsetY = 3;
+        fillRoundRect(ctx, rect.x, rect.y, rect.w, rect.h, RADIUS.md, accent);
+        ctx.restore();
       }
-      drawText(ctx, t.label, x + tabW / 2, tabY + tabH / 2, {
-        size: FONT.md,
-        color: active ? theme.textGiven : theme.lineBold,
+      drawText(ctx, t.label, x + tabW / 2, rect.y + rect.h / 2, {
+        size: FONT.sm,
+        color: active ? onColor(accent) : withAlpha(theme.textGiven, 0.62),
         weight: active ? 'bold' : 'normal',
         align: 'center',
         baseline: 'middle',
       });
-      this.hits.push({ kind: 'tab', difficulty: t.id, rect });
+      this.hits.push({
+        kind: 'tab',
+        difficulty: t.id,
+        rect: { x: trackX + tabPad + i * (tabW + tabGap), y: tabY, w: tabW, h: trackH },
+      });
     }
 
     // ---- 当前难度的进度 ----
     const d = this.activeTab;
+    const meta = DIFFICULTY_META[d];
     const total = this.bank ? levelsOf(this.bank, d).length : 0;
     const done = this.profile ? countCleared(this.profile, d) : 0;
     const best = this.profile?.bestTimes[d] ?? 0;
-    const infoY = tabY + tabH + SPACING[5];
-    drawText(ctx, `已通关 ${done} / ${total}`, 24, infoY, {
-      size: FONT.sm,
+    const metaY = tabY + trackH + 20;
+    drawText(ctx, `${meta.shape} · ${meta.duration}`, 24, metaY, {
+      size: FONT.xs,
       color: theme.lineBold,
       baseline: 'middle',
     });
-    if (best > 0) {
-      drawText(ctx, `最快 ${formatTime(best)}`, screenW - 24, infoY, {
-        size: FONT.sm,
-        color: theme.lineBold,
-        align: 'right',
-        baseline: 'middle',
-      });
-    }
+    drawText(ctx, `技巧 ${meta.technique}`, screenW - 24, metaY, {
+      size: FONT.xs,
+      color: accent,
+      weight: 'bold',
+      align: 'right',
+      baseline: 'middle',
+    });
 
-    // ---- 每日挑战卡 ----
-    const dailyY = infoY + 32;
-    const dailyH = 88;
-    const dailyRect = { x: 24, y: dailyY, w: screenW - 48, h: dailyH };
-    fillRoundRect(ctx, dailyRect.x, dailyRect.y, dailyRect.w, dailyRect.h, RADIUS.lg, theme.surface);
-    drawText(ctx, '每日挑战', dailyRect.x + 20, dailyY + 28, {
-      size: FONT.lg,
+    const infoY = metaY + 22;
+    drawText(ctx, `已通关 ${done} / ${total}`, 24, infoY, {
+      size: FONT.sm,
       color: theme.textGiven,
       weight: 'bold',
       baseline: 'middle',
     });
-    const today = todayStr();
-    drawText(ctx, today, dailyRect.x + dailyRect.w - 20, dailyY + 28, {
-      size: FONT.sm,
-      color: theme.lineBold,
+    drawText(ctx, best > 0 ? `最快 ${formatTime(best)}` : '暂无最佳', screenW - 24, infoY, {
+      size: FONT.xs,
+      color: best > 0 ? theme.lineBold : withAlpha(theme.lineBold, 0.66),
       align: 'right',
       baseline: 'middle',
     });
-    drawText(ctx, '每天一道，周一至周日难度递增', dailyRect.x + 20, dailyY + 58, {
-      size: FONT.sm,
+    const progressY = infoY + 14;
+    fillRoundRect(ctx, 24, progressY, screenW - 48, 4, 2, withAlpha(theme.lineBold, 0.14));
+    if (total > 0 && done > 0) {
+      fillRoundRect(ctx, 24, progressY, (screenW - 48) * Math.min(1, done / total), 4, 2, accent);
+    }
+
+    // ---- 每日挑战卡 ----
+    const dailyY = progressY + SPACING[4];
+    const dailyH = 104;
+    const dailyRect = { x: 24, y: dailyY, w: screenW - 48, h: dailyH };
+    drawCard(ctx, dailyRect, theme, { radius: RADIUS.lg });
+    fillRoundRect(ctx, dailyRect.x + 1, dailyY + 16, 4, dailyH - 32, 2, accent);
+
+    drawText(ctx, '每日挑战', dailyRect.x + 22, dailyY + 30, {
+      size: FONT.lg - 1,
+      color: theme.textGiven,
+      weight: 'bold',
+      baseline: 'middle',
+    });
+
+    const today = todayStr();
+    const [, month, day] = today.split('-');
+    const dateLabel = `${Number(month)}月${Number(day)}日`;
+    const chipW = 82;
+    const chipH = 28;
+    const chipX = dailyRect.x + dailyRect.w - chipW - 16;
+    fillRoundRect(ctx, chipX, dailyY + 16, chipW, chipH, 999, withAlpha(accent, 0.13));
+    drawText(ctx, dateLabel, chipX + chipW / 2, dailyY + 30, {
+      size: FONT.xs,
+      color: accent,
+      weight: 'bold',
+      align: 'center',
+      baseline: 'middle',
+    });
+
+    drawText(ctx, '每天一道，周一至周日难度递进', dailyRect.x + 22, dailyY + 61, {
+      size: FONT.xs,
       color: theme.lineBold,
       baseline: 'middle',
     });
+    drawText(ctx, '去挑战', dailyRect.x + 22, dailyY + 84, {
+      size: FONT.xs,
+      color: accent,
+      weight: 'bold',
+      baseline: 'middle',
+    });
+    drawIcon(ctx, 'forward', dailyRect.x + 62, dailyY + 84, 14, accent);
     this.hits.push({ kind: 'daily', rect: dailyRect });
 
     // ---- 继续游戏卡（有存档才显示）----
     const saved = loadBoard(d);
     let nextY = dailyY + dailyH + SPACING[4];
     if (saved) {
-      const contH = 60;
+      const contH = 76;
       const contRect = { x: 24, y: nextY, w: screenW - 48, h: contH };
-      fillRoundRect(ctx, contRect.x, contRect.y, contRect.w, contRect.h, RADIUS.md, theme.btn);
-      drawText(ctx, '继续游戏', contRect.x + 20, nextY + contH / 2, {
+      drawCard(ctx, contRect, theme, { radius: RADIUS.md });
+      fillCircle(ctx, contRect.x + 36, nextY + contH / 2, 18, withAlpha(accent, 0.13));
+      drawIcon(ctx, 'play', contRect.x + 37, nextY + contH / 2, 16, accent);
+
+      drawText(ctx, '继续游戏', contRect.x + 64, nextY + 27, {
         size: FONT.md,
         color: theme.textGiven,
         weight: 'bold',
         baseline: 'middle',
       });
-      const meta = `${saved.levelId}  ${formatTime(saved.elapsedSeconds)}  ♥${saved.heartsLeft}`;
-      drawText(ctx, meta, contRect.x + contRect.w - 20, nextY + contH / 2, {
-        size: FONT.sm,
+      const showsHearts = d === 'MEDIUM' || d === 'HARD';
+      const meta = `${saved.levelId}  ·  ${formatTime(saved.elapsedSeconds)}${showsHearts ? `  ·  ♥${saved.heartsLeft}` : ''}`;
+      drawText(ctx, meta, contRect.x + 64, nextY + 49, {
+        size: FONT.xs,
         color: theme.lineBold,
-        align: 'right',
         baseline: 'middle',
       });
+      drawIcon(ctx, 'forward', contRect.x + contRect.w - 24, nextY + contH / 2, 16, theme.lineBold);
       this.hits.push({ kind: 'continue', difficulty: d, rect: contRect });
       nextY += contH + SPACING[3];
     }
@@ -182,13 +266,10 @@ export class HomeScene extends Scene {
     const btnH = 56;
     const btnY = screenH - layout.safeBottom - btnH - 24;
     const btnRect = { x: 24, y: btnY, w: screenW - 48, h: btnH };
-    fillRoundRect(ctx, btnRect.x, btnRect.y, btnRect.w, btnRect.h, RADIUS.md, theme.textUser);
-    drawText(ctx, saved ? '换一局新的' : '开始新局', screenW / 2, btnY + btnH / 2, {
-      size: FONT.lg,
-      color: '#FFFFFF',
-      weight: 'bold',
-      align: 'center',
-      baseline: 'middle',
+    drawButton(ctx, btnRect, saved ? `换一局 · ${meta.label}` : `开始新局 · ${meta.label}`, theme, {
+      variant: 'primary',
+      icon: 'play',
+      radius: RADIUS.md,
     });
     this.hits.push({ kind: 'start', difficulty: d, rect: btnRect });
   }
