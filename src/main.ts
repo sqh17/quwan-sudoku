@@ -20,18 +20,34 @@ import { levelsOf, findLevel } from './managers/LevelBank';
 import { pickEntryLevel } from './managers/EntryPlan';
 import type { BoardMode, Difficulty } from './managers/Storage';
 import {
+  clearBoard,
   countCleared,
   loadBoard,
   loadProfile,
   defaultProfile,
+  saveBoard,
   saveProfile,
   storageHasNoProfile,
 } from './managers/Storage';
 import { getDailyLevel } from './core/DailyMapper';
 import { AdManager } from './managers/AdManager';
 import { computeLayout, BANNER_GAP } from './utils/layout';
-import { getScreenInfo, getLaunchQuery, createMainCanvas, log, toast, type ScreenInfo } from './utils/platform';
+import {
+  getScreenInfo,
+  getLaunchQuery,
+  createMainCanvas,
+  log,
+  toast,
+  IS_DEV,
+  type ScreenInfo,
+} from './utils/platform';
 import { todayStr } from './utils/time';
+import {
+  getCompletedFixtureLevel,
+  makeCompletedSnapshot,
+  parseDevEntryStage,
+  prepareEntryStage,
+} from './dev/DevFixtures';
 
 class Game {
   private canvas!: Canvas;
@@ -102,11 +118,36 @@ class Game {
    *  - 否则 → HOME
    */
   private enterInitialScene(): void {
+    this.applyDevFixtures();
     const q = getLaunchQuery();
     if (q.ch && this.bank) {
       if (this.tryStartChallenge(q.ch, q.t, q.bv)) return;
     }
     this.gotoHome();
+  }
+
+  /** 仅开发版生效：通过启动参数快速构造入门阶段和已完成存档。 */
+  private applyDevFixtures(): void {
+    if (!IS_DEV || !this.bank) return;
+    const q = getLaunchQuery();
+    if (!q.devEntry && !q.devSave) return;
+
+    const stage = parseDevEntryStage(q.devEntry);
+    if (q.devEntry && !stage) {
+      toast('[DEV] devEntry 仅支持 4x4 / 6x6 / practice');
+    } else if (stage) {
+      saveProfile(prepareEntryStage(this.bank, loadProfile(), stage));
+      clearBoard('ENTRY');
+      toast(`[DEV] 已切到 ${stage}`);
+    }
+
+    if (q.devSave === 'completed') {
+      const level = getCompletedFixtureLevel(this.bank, stage ?? '6x6');
+      if (level) {
+        saveBoard(makeCompletedSnapshot(level));
+        toast('[DEV] 已构造完成存档');
+      }
+    }
   }
 
   // -------------------------------------------------------------------------

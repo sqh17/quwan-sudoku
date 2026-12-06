@@ -26,7 +26,8 @@ const dev = args.includes('--dev') || watch;
 
 /** 包体预算（未压缩字节）。超限直接构建失败，避免上线前才发现。 */
 const BUDGET = {
-  'game.js': 400 * 1024, // 规格书 §1.3：JS ≤ 150KB，这里放宽到 400KB 含调试信息
+  // 生产包沿用 400KB 红线；开发包内联 sourcemap，不参与上线体积预算。
+  'game.js': (dev ? 1200 : 400) * 1024,
 };
 
 const FORBIDDEN_RUNTIME_SYNTAX = new Map([

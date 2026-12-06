@@ -102,6 +102,9 @@ export interface LaunchQuery {
   ch?: string;
   t?: string;
   bv?: string;
+  /** 开发版调试参数，生产环境会被忽略 */
+  devEntry?: string;
+  devSave?: string;
   /** 场景值（渠道分析） */
   scene?: number;
 }
@@ -116,6 +119,8 @@ export function getLaunchQuery(): LaunchQuery {
       ch: q.ch,
       t: q.t,
       bv: q.bv,
+      devEntry: q.devEntry,
+      devSave: q.devSave,
       scene: opts.scene,
     };
   } catch {

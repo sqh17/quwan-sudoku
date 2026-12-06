@@ -27,12 +27,13 @@ import { levelsOf } from '../managers/LevelBank';
 import type { Difficulty, UserProfile } from '../managers/Storage';
 import { countCleared, loadBoard, loadProfile } from '../managers/Storage';
 import { getEntryProgress } from '../managers/EntryPlan';
-import { clear, drawText, fillCircle, fillRoundRect } from '../ui/draw';
+import { clear, drawText, fillCircle, fillRoundRect, measureText } from '../ui/draw';
 import { drawButton, drawCard, onColor, withAlpha } from '../ui/components';
 import { drawIcon } from '../ui/icons';
 import { getTheme } from '../ui/theme';
 import { RADIUS, FONT, SPACING } from '../utils/layout';
 import { formatTime, todayStr } from '../utils/time';
+import { IS_DEV } from '../utils/platform';
 
 export interface HomePayload {
   bank: LevelBank;
@@ -87,6 +88,8 @@ export class HomeScene extends Scene {
     const { screenW, screenH, safeTop } = layout;
     const theme = getTheme(this.profile?.currentTheme ?? 'paper');
     const accent = theme.textUser;
+    const entryProgress =
+      this.bank && this.profile ? getEntryProgress(this.bank, this.profile) : null;
     this.hits = [];
 
     clear(ctx, screenW, screenH, theme.bg);
@@ -109,6 +112,24 @@ export class HomeScene extends Scene {
       color: withAlpha(theme.textGiven, 0.56),
       baseline: 'middle',
     });
+
+    if (IS_DEV) {
+      const devLabel = entryProgress
+        ? entryProgress.tutorialDone
+          ? 'DEV · 练习'
+          : `DEV · ${entryProgress.stage === '4x4' ? '4×4' : '6×6'}`
+        : 'DEV';
+      const badgeW = Math.max(52, Math.ceil(measureText(ctx, devLabel, 10, 'bold')) + 16);
+      const badgeX = screenW - 24 - badgeW;
+      fillRoundRect(ctx, badgeX, markY + 9, badgeW, 22, 11, withAlpha(accent, 0.13));
+      drawText(ctx, devLabel, badgeX + badgeW / 2, markY + 20, {
+        size: 10,
+        color: accent,
+        weight: 'bold',
+        align: 'center',
+        baseline: 'middle',
+      });
+    }
 
     // ---- 难度 Tab ----
     const tabY = markY + markSize + SPACING[4];
@@ -156,36 +177,33 @@ export class HomeScene extends Scene {
     // ---- 当前难度的进度 ----
     const d = this.activeTab;
     const meta = DIFFICULTY_META[d];
-    const entryProgress =
-      this.bank && this.profile && d === 'ENTRY'
-        ? getEntryProgress(this.bank, this.profile)
-        : null;
-    const total = entryProgress
-      ? entryProgress.tutorialDone
-        ? entryProgress.practiceTotal
-        : entryProgress.tutorialTotal
+    const currentEntry = d === 'ENTRY' ? entryProgress : null;
+    const total = currentEntry
+      ? currentEntry.tutorialDone
+        ? currentEntry.practiceTotal
+        : currentEntry.tutorialTotal
       : this.bank
         ? levelsOf(this.bank, d).length
         : 0;
-    const done = entryProgress
-      ? entryProgress.tutorialDone
-        ? entryProgress.practiceCleared
-        : entryProgress.tutorialCleared
+    const done = currentEntry
+      ? currentEntry.tutorialDone
+        ? currentEntry.practiceCleared
+        : currentEntry.tutorialCleared
       : this.profile
         ? countCleared(this.profile, d)
         : 0;
     const best = this.profile?.bestTimes[d] ?? 0;
     const metaY = tabY + trackH + 20;
 
-    const metaLine = entryProgress
-      ? entryProgress.tutorialDone
+    const metaLine = currentEntry
+      ? currentEntry.tutorialDone
         ? '4×4 / 6×6 · 自由练习'
-        : `${entryProgress.stageLabel} · 第 ${entryProgress.stageCleared + 1} 关`
+        : `${currentEntry.stageLabel} · 第 ${currentEntry.stageCleared + 1} 关`
       : `${meta.shape} · ${meta.duration}`;
-    const metaRight = entryProgress
-      ? entryProgress.tutorialDone
-        ? `练习 ${entryProgress.practiceCleared}/${entryProgress.practiceTotal}`
-        : `总教学 ${entryProgress.tutorialCleared}/${entryProgress.tutorialTotal}`
+    const metaRight = currentEntry
+      ? currentEntry.tutorialDone
+        ? `练习 ${currentEntry.practiceCleared}/${currentEntry.practiceTotal}`
+        : `总教学 ${currentEntry.tutorialCleared}/${currentEntry.tutorialTotal}`
       : `技巧 ${meta.technique}`;
 
     drawText(ctx, metaLine, 24, metaY, {
@@ -202,8 +220,8 @@ export class HomeScene extends Scene {
     });
 
     const infoY = metaY + 22;
-    const progressLabel = entryProgress
-      ? entryProgress.tutorialDone
+    const progressLabel = currentEntry
+      ? currentEntry.tutorialDone
         ? `已练习 ${done} / ${total}`
         : `教学完成 ${done} / ${total}`
       : `已通关 ${done} / ${total}`;
@@ -300,12 +318,12 @@ export class HomeScene extends Scene {
     const btnH = 56;
     const btnY = screenH - layout.safeBottom - btnH - 24;
     const btnRect = { x: 24, y: btnY, w: screenW - 48, h: btnH };
-    const startLabel = entryProgress
-      ? entryProgress.tutorialDone
+    const startLabel = currentEntry
+      ? currentEntry.tutorialDone
         ? '开始入门练习'
-        : entryProgress.tutorialCleared === 0
+        : currentEntry.tutorialCleared === 0
           ? '开始入门教学'
-          : `继续入门教学 · ${entryProgress.stage === '4x4' ? '4×4' : '6×6'}`
+          : `继续入门教学 · ${currentEntry.stage === '4x4' ? '4×4' : '6×6'}`
       : saved
         ? `换一局 · ${meta.label}`
         : `开始新局 · ${meta.label}`;
