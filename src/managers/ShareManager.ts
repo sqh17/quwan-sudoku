@@ -40,12 +40,19 @@ export class ShareManager {
       const ctx = canvas.getContext('2d');
       this.drawPoster(ctx, info);
       return await new Promise<string | null>((resolve) => {
+        const timer = setTimeout(() => resolve(null), 1500);
         wx.canvasToTempFilePath({
           canvas,
           fileType: 'png',
           quality: 1,
-          success: (res) => resolve(res.tempFilePath),
-          fail: () => resolve(null),
+          success: (res) => {
+            clearTimeout(timer);
+            resolve(res.tempFilePath);
+          },
+          fail: () => {
+            clearTimeout(timer);
+            resolve(null);
+          },
         });
       });
     } catch {

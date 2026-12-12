@@ -40,7 +40,7 @@ import { WinModal, type WinAction, type WinInfo } from '../ui/WinModal';
 import { ReviveModal, type ReviveAction } from '../ui/ReviveModal';
 import { AdManager, toastAdFailed } from '../managers/AdManager';
 import { ShareManager, type SharePayload } from '../managers/ShareManager';
-import { toast, log, getScreenInfo } from '../utils/platform';
+import { toast, log, getScreenInfo, isDevtools } from '../utils/platform';
 import { solveStep } from '../core/solver/humanSolver';
 import { setExplainer } from '../core/solver/techniques';
 import { makeExplainer } from '../core/solver/explain';
@@ -716,7 +716,7 @@ export class PlayScene extends Scene {
 
   private handleWinAction(action: WinAction): void {
     const p = this.payload!;
-    this.winModal.hide();
+    if (action !== 'share') this.winModal.hide();
 
     switch (action) {
       case 'next':
@@ -799,10 +799,17 @@ export class PlayScene extends Scene {
       toast('当前战绩暂不可分享');
       return;
     }
-    // 海报还在生成时先不分享，避免好友收到无图卡片；失败则降级为无图分享。
+    if (isDevtools()) {
+      toast('开发者工具不支持真实分享，请使用真机调试');
+      return;
+    }
+
+    // 真机首次点击必须立即响应，不能因为海报还在生成而吞掉操作。
+    // 海报未就绪时先分享无图卡片，下一局通常会命中已生成海报。
     if (this.sharePosterState === 'idle' || this.sharePosterState === 'loading') {
       if (this.sharePosterState === 'idle') void this.prepareSharePoster();
-      toast('海报生成中，再点一次分享');
+      const shared = this.shareManager.share(info);
+      if (!shared) toast('当前环境暂不支持分享');
       return;
     }
     const shared = this.shareManager.share(
@@ -811,9 +818,7 @@ export class PlayScene extends Scene {
     );
     if (!shared) {
       toast('当前环境暂不支持分享');
-      return;
     }
-    if (this.sharePosterState === 'ready') toast('已生成战绩海报');
   }
 
   private buildShareInfo(): SharePayload | null {

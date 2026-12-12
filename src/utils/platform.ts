@@ -89,6 +89,16 @@ export function vibrateShort(type: 'light' | 'medium' | 'heavy' = 'light'): void
   }
 }
 
+/** 是否运行在微信开发者工具模拟器 */
+export function isDevtools(): boolean {
+  if (!HAS_WX) return false;
+  try {
+    return wx.getSystemInfoSync().platform === 'devtools';
+  } catch {
+    return false;
+  }
+}
+
 /** 创建主 Canvas。小游戏首次 createCanvas 即上屏画布。 */
 export function createMainCanvas(): Canvas {
   if (!HAS_WX) {
