@@ -40,6 +40,11 @@ interface DrawStats {
   texts: string[];
 }
 
+interface CapturedAnalyticsEvent {
+  name: string;
+  params: Record<string, string | number>;
+}
+
 function makeCtx(stats: DrawStats): CanvasRenderingContext2D {
   const noop = () => undefined;
   const ctx = {
@@ -101,12 +106,14 @@ function installWxMock(): {
   storage: Map<string, string>;
   audioPlays: string[];
   shareMessages: Array<{ title: string; imageUrl?: string; query?: string }>;
+  analyticsEvents: CapturedAnalyticsEvent[];
 } {
   const stats: DrawStats = { fillRect: 0, fillText: 0, fill: 0, stroke: 0, arc: 0, moveTo: 0, texts: [] };
   const rafQueue: Array<() => void> = [];
   const storage = new Map<string, string>();
   const audioPlays: string[] = [];
   const shareMessages: Array<{ title: string; imageUrl?: string; query?: string }> = [];
+  const analyticsEvents: CapturedAnalyticsEvent[] = [];
 
   const canvas = {
     width: 750,
@@ -122,7 +129,7 @@ function installWxMock(): {
       pixelRatio: 2,
       statusBarHeight: 20,
       safeArea: { top: 20, left: 0, right: 375, bottom: 667, width: 375, height: 647 },
-      platform: 'devtools',
+      platform: 'ios',
     }),
     getSystemInfoSync: () => ({
       windowWidth: 375,
@@ -130,7 +137,7 @@ function installWxMock(): {
       pixelRatio: 2,
       statusBarHeight: 20,
       safeArea: { top: 20, left: 0, right: 375, bottom: 667, width: 375, height: 647 },
-      platform: 'devtools',
+      platform: 'ios',
     }),
 
     // ---- Canvas ----
@@ -157,6 +164,9 @@ function installWxMock(): {
     },
     shareAppMessage: (opts: { title: string; imageUrl?: string; query?: string }) => {
       shareMessages.push(opts);
+    },
+    reportEvent: (name: string, params: Record<string, string | number>) => {
+      analyticsEvents.push({ name, params: { ...params } });
     },
 
     // ---- 存储 ----
@@ -204,12 +214,12 @@ function installWxMock(): {
   };
   (globalThis as Record<string, unknown>).cancelAnimationFrame = () => undefined;
 
-  return { stats, rafQueue, storage, audioPlays, shareMessages };
+  return { stats, rafQueue, storage, audioPlays, shareMessages, analyticsEvents };
 }
 
 // ---------------------------------------------------------------------------
 async function main(): Promise<void> {
-  const { stats, rafQueue, storage, audioPlays, shareMessages } = installWxMock();
+  const { stats, rafQueue, storage, audioPlays, shareMessages, analyticsEvents } = installWxMock();
 
   console.log('\n[1] 加载入口（模拟小游戏启动）');
   // 直接 import 会执行 main.ts 顶层的启动代码
@@ -219,6 +229,13 @@ async function main(): Promise<void> {
   // 手动跑一帧：main.ts 里 start() 会 goto LOADING，
   // 但题库加载是 async 的，需要让微任务队列跑完
   await new Promise((r) => setTimeout(r, 100));
+  check(
+    '启动埋点已上报',
+    analyticsEvents.some(
+      (e) => e.name === 'app_launch' && e.params.new_user === 1 && e.params.from_share === 0
+    ),
+    JSON.stringify(analyticsEvents)
+  );
 
   // 驱动一帧渲染
   const frame = rafQueue.shift();
@@ -457,6 +474,13 @@ async function main(): Promise<void> {
   );
 
   console.log('\n[4] 已完成存档恢复');
+  const storageApi = await import('../src/managers/Storage');
+  const { buildEntryPlan: buildSmokeEntryPlan } = await import('../src/managers/EntryPlan');
+  const almostDone = storageApi.defaultProfile();
+  for (const tutorialLevel of buildSmokeEntryPlan(smokeBank).tutorial.slice(1)) {
+    storageApi.markCleared(almostDone, tutorialLevel.id, 'ENTRY', smokeBank.intro.length);
+  }
+  storageApi.saveProfile(almostDone);
   storage.set('SAVED_BOARD_ENTRY', {
     levelId: level.id,
     difficulty: 'ENTRY',
@@ -491,12 +515,212 @@ async function main(): Promise<void> {
     `实际 ${resumeScene.debugState()?.subState}`
   );
   check('已完成存档不会继续保留', !storage.has('SAVED_BOARD_ENTRY'));
+  check(
+    '通关埋点已上报',
+    analyticsEvents.some(
+      (e) =>
+        e.name === 'level_clear' &&
+        e.params.mode === 'ENTRY' &&
+        e.params.mistakes === 0 &&
+        e.params.hints === 0
+    ),
+    JSON.stringify(analyticsEvents.filter((e) => e.name === 'level_clear'))
+  );
+  check(
+    '教学完成埋点已上报',
+    analyticsEvents.some(
+      (e) =>
+        e.name === 'tutorial_done' &&
+        e.params.stage === 'all' &&
+        e.params.cleared === 12 &&
+        e.params.total === 12
+    ),
+    JSON.stringify(analyticsEvents.filter((e) => e.name === 'tutorial_done'))
+  );
+  resumeScene.debugShare();
+  check(
+    '分享点击埋点已上报',
+    analyticsEvents.some(
+      (e) =>
+        e.name === 'share_click' &&
+        e.params.from === 'ENTRY' &&
+        e.params.channel === 'friend' &&
+        e.params.result === 'ok'
+    ),
+    JSON.stringify(analyticsEvents.filter((e) => e.name === 'share_click'))
+  );
 
   console.log('\n[5] 存储初始化');
   // main.ts 启动时会写 USER_PROFILE_V1
   await new Promise((r) => setTimeout(r, 50));
   const profileKeys = [...storage.keys()].filter((k) => k.includes('USER_PROFILE'));
   check('已写入用户档案', profileKeys.length > 0, `keys=${[...storage.keys()].join(',')}`);
+
+  const [{ HomeScene }, { buildEntryPlan }, { markCleared, saveProfile: persistProfile }] =
+    await Promise.all([
+      import('../src/scenes/HomeScene'),
+      import('../src/managers/EntryPlan'),
+      import('../src/managers/Storage'),
+    ]);
+  const homeCtx = {
+    canvas: uiCtx.canvas as unknown as Canvas,
+    ctx: uiCtx,
+    layout: uiLayout,
+    audio,
+    markDirty: () => undefined,
+    goto: () => undefined,
+  };
+  const homePayload = {
+    bank: smokeBank,
+    onStartNew: () => undefined,
+    onContinue: () => undefined,
+    onDaily: () => undefined,
+    onUnlockTheme: async () => true,
+  };
+  const home = new HomeScene(homeCtx);
+  persistProfile(defaultProfile());
+  home.onEnter(homePayload);
+  check('新用户大厅默认入门教学', home.debugActiveTab() === 'ENTRY', `实际 ${home.debugActiveTab()}`);
+  uiStats.texts.length = 0;
+  home.draw();
+  const lockedHomeText = uiStats.texts.join('|');
+  check(
+    '新用户每日挑战显示教学锁',
+    lockedHomeText.includes('完成入门教学后解锁') && lockedHomeText.includes('继续教学'),
+    `实际文本=${lockedHomeText}`
+  );
+  const doneProfile = defaultProfile();
+  for (const lv of buildEntryPlan(smokeBank).tutorial) {
+    markCleared(doneProfile, lv.id, 'ENTRY', smokeBank.intro.length);
+  }
+  persistProfile(doneProfile);
+  home.onEnter(homePayload);
+  check('教学完成后默认切到简单', home.debugActiveTab() === 'EASY', `实际 ${home.debugActiveTab()}`);
+  uiStats.texts.length = 0;
+  home.draw();
+  const unlockedHomeText = uiStats.texts.join('|');
+  check(
+    '教学完成后每日挑战解锁',
+    !unlockedHomeText.includes('完成入门教学后解锁') && unlockedHomeText.includes('今天还没挑战'),
+    `实际文本=${unlockedHomeText}`
+  );
+
+  console.log('\n[5.1] 新手体验状态机（笔记 / 免费提示 / 插屏闸门）');
+  {
+    // 1) 笔记模式：填对一次后自动退出，避免「点数字变候选」的粘滞感
+    //    （入门教学首局会先弹操作引导，这里取一道非教学关，走同一套 PlayScene 逻辑）
+    const playScene = new PlayScene({
+      canvas: uiCtx.canvas as unknown as Canvas,
+      ctx: uiCtx,
+      layout: uiLayout,
+      audio,
+      markDirty: () => undefined,
+      goto: () => undefined,
+    });
+    const { buildEntryPlan: buildPlan } = await import('../src/managers/EntryPlan');
+    const practiceLevel = buildPlan(smokeBank).practice[0] ?? level;
+    const sol = practiceLevel.solution.split('').map(Number);
+    const firstEmpty = practiceLevel.puzzle.split('').findIndex((ch: string) => ch === '0');
+    const enter = (resume: boolean) =>
+      playScene.onEnter({
+        bank: smokeBank,
+        mode: 'ENTRY',
+        level: practiceLevel,
+        resume,
+        ads: new AdManager(),
+        onExit: () => undefined,
+        onNext: () => undefined,
+      });
+    enter(false);
+    check('新局默认有免费提示', playScene.debugFlags()?.freeHintUsed === false);
+    playScene.debugSelect(firstEmpty);
+    const wrongValue = sol[firstEmpty] === 1 ? 2 : 1;
+    playScene.debugTapKey(wrongValue);
+    check(
+      '填错后错误计数增加',
+      playScene.debugFlags()?.mistakes === 1,
+      `实际 ${playScene.debugFlags()?.mistakes}`
+    );
+    playScene.debugTapTool('notes');
+    check('点「笔记」进入笔记模式', playScene.debugFlags()?.noteMode === true);
+    playScene.debugSelect(firstEmpty);
+    playScene.debugTapKey(sol[firstEmpty]);
+    {
+      const f = playScene.debugFlags();
+      check('填入的是数字而不是候选（笔记模式下的正确行为）', f?.cellValue === sol[firstEmpty], `实际 cell=${f?.cellValue} notes=${f?.notes.join(',')}`);
+    }
+    check('填对后自动退出笔记模式', playScene.debugFlags()?.noteMode === false);
+
+    // 2) 首次点提示：先弹「提示教思路」引导，确认后才真正给出提示
+    {
+      const fresh = await import('../src/managers/Storage');
+      const prof = fresh.loadProfile();
+      prof.hintCoachShown = false;
+      fresh.saveProfile(prof);
+    }
+    enter(false);
+    check('首次提示前引导未展示', playScene.debugFlags()?.hintCoachShown === false);
+    playScene.debugTapTool('hint');
+    check('首次点提示弹出引导', playScene.debugFlags()?.hintCoachOpen === true);
+    check(
+      '引导弹出时不消耗免费提示',
+      playScene.debugFlags()?.freeHintUsed === false,
+      '应在确认后才用掉免费次数'
+    );
+    playScene.debugConfirmHintCoach();
+    check('确认后引导关闭', playScene.debugFlags()?.hintCoachOpen === false);
+    check('确认后引导已持久化', playScene.debugFlags()?.hintCoachShown === true);
+    check('确认后免费提示被用掉', playScene.debugFlags()?.freeHintUsed === true);
+    check(
+      '首次免费提示计入使用次数',
+      playScene.debugFlags()?.hintsUsed === 1,
+      `实际 ${playScene.debugFlags()?.hintsUsed}`
+    );
+    check(
+      '首次提示埋点已上报',
+      analyticsEvents.some(
+        (e) =>
+          e.name === 'hint_first' &&
+          e.params.mode === 'ENTRY' &&
+          e.params.size === practiceLevel.size
+      ),
+      JSON.stringify(analyticsEvents.filter((e) => e.name === 'hint_first'))
+    );
+
+    // 3) 免费提示按局发放：本局用掉后，新开一局应重新拥有
+    enter(false);
+    check('新开一局恢复免费提示', playScene.debugFlags()?.freeHintUsed === false);
+    // 引导只出现一次：第二局点提示应直接给提示，不再弹卡
+    playScene.debugTapTool('hint');
+    check('引导不再二次弹出', playScene.debugFlags()?.hintCoachOpen === false);
+    check('第二次提示直接生效', playScene.debugFlags()?.freeHintUsed === true);
+    playScene.debugTapTool('hint');
+    await new Promise((r) => setTimeout(r, 350));
+    check(
+      '激励视频结果埋点已上报',
+      analyticsEvents.some(
+        (e) => e.name === 'ad_result' && e.params.scene === 'hint' && e.params.result === 'ok'
+      ),
+      JSON.stringify(analyticsEvents.filter((e) => e.name === 'ad_result'))
+    );
+
+    // 4) 插屏闸门：前 3 局（含第 3 局结束）都不弹
+    //    显式清掉广告状态，避免被前面用例写入的 AD_STATE 影响。
+    //    注意 Storage 还有一层内存缓存，只删 wx storage 不够。
+    storage.delete('AD_STATE_V1');
+    const { saveAdState: persistAdState, defaultAdState } = await import('../src/managers/Storage');
+    const { todayStr } = await import('../src/utils/time');
+    persistAdState(defaultAdState(todayStr()));
+    const ad = new AdManager();
+    const openAt: number[] = [];
+    for (let i = 1; i <= 6; i++) {
+      ad.onGameFinished();
+      if (ad.canShowInterstitial()) openAt.push(i);
+    }
+    // 前 3 局（含第 3 局结束）都不放行；第 4 局结束首次放行
+    check('前 3 局结束不放插屏', !openAt.includes(1) && !openAt.includes(2) && !openAt.includes(3), `放行于 ${openAt.join(',')}`);
+    check('第 4 局结束才允许插屏', openAt[0] === 4, `实际首次 ${openAt[0]}`);
+  }
 
   console.log('\n[6] 连续跑 5 帧（模拟主循环稳定性）');
   let frameErrors = 0;

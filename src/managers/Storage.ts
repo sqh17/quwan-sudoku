@@ -8,7 +8,7 @@
  *  4. 不收集任何个人信息，只存本机游戏进度
  */
 
-import { HAS_WX, log } from '../utils/platform';
+import { HAS_WX, log, toast } from '../utils/platform';
 
 // ---------------------------------------------------------------------------
 // 存储 Key（§4.1）
@@ -56,6 +56,14 @@ export interface UserProfile {
   vibrateOn: boolean;
   /** 累计通关总局数（含每日挑战），排行榜用 */
   totalCleared: number;
+  /**
+   * 是否已看过「提示是教思路、不是给答案」的首次引导。
+   *
+   * 玩家第一次点提示时弹出一次，看过即置 true 永不再现。
+   * 放在 Profile 而不是 BoardSnapshot 里，是因为它属于账号级的一次性教育，
+   * 跨局、跨难度都只该出现一次。
+   */
+  hintCoachShown: boolean;
 }
 
 export type SymbolKind = 'NUMBER' | 'ANIMAL' | 'PLANET' | 'FRUIT';
@@ -119,6 +127,7 @@ export function defaultProfile(): UserProfile {
     soundOn: true,
     vibrateOn: true,
     totalCleared: 0,
+    hintCoachShown: false,
   };
 }
 
@@ -129,7 +138,8 @@ export function defaultDailyRecords(): DailyRecords {
 export function defaultAdState(dateStr: string): AdState {
   return {
     totalGamesPlayed: 0,
-    gamesSinceLastInterstitial: 99, // 首次即可弹（但仍受「前 3 局」限制）
+    // 从 0 开始：前 3 局不弹插屏，第 4 局结束才允许弹（§9.4 新玩家保护）
+    gamesSinceLastInterstitial: 0,
     lastAdEndTs: 0,
     rewardedCountToday: 0,
     statDate: dateStr,
@@ -142,6 +152,14 @@ export function defaultAdState(dateStr: string): AdState {
 const memoryStore = new Map<string, unknown>();
 const warnedReadFailures = new Set<string>();
 const warnedWriteFailures = new Set<string>();
+/** 非容量错误只提示一次，避免频繁弹 Toast 打断玩家 */
+let storageFallbackNotified = false;
+
+function notifyStorageFallback(): void {
+  if (storageFallbackNotified) return;
+  storageFallbackNotified = true;
+  toast('本地存储暂不可用，本次进度仅保留在当前会话');
+}
 
 function errorText(error: unknown): string {
   return String((error as { errMsg?: string })?.errMsg ?? error).toLowerCase();
@@ -180,6 +198,7 @@ function rawSet(key: string, value: unknown): boolean {
     return true;
   } catch (e) {
     if (!isQuotaError(e)) {
+      notifyStorageFallback();
       if (!warnedWriteFailures.has(key)) {
         warnedWriteFailures.add(key);
         log.warn('本地存储暂不可用，本次会话使用内存缓存', key, e);
@@ -194,6 +213,7 @@ function rawSet(key: string, value: unknown): boolean {
       warnedWriteFailures.delete(key);
       return true;
     } catch (e2) {
+      notifyStorageFallback();
       if (!warnedWriteFailures.has(key)) {
         warnedWriteFailures.add(key);
         log.warn('存储清理后仍写入失败，本次会话使用内存缓存', key, e2);
@@ -276,6 +296,10 @@ function migrateProfile(raw: Partial<UserProfile>): UserProfile {
   if (!Array.isArray(merged.unlockedThemes) || merged.unlockedThemes.length === 0) {
     merged.unlockedThemes = base.unlockedThemes;
   }
+  // 兜底：旧档没有 hintCoachShown，视为未看过（老玩家也值得看一次）
+  if (typeof merged.hintCoachShown !== 'boolean') {
+    merged.hintCoachShown = base.hintCoachShown;
+  }
   return merged;
 }
 
@@ -311,11 +335,16 @@ export function saveDailyRecords(r: DailyRecords): boolean {
 export function loadAdState(today: string): AdState {
   const raw = rawGet<AdState>(KEYS.AD_STATE);
   if (!raw) return defaultAdState(today);
+  // 旧版本把初值写成 99（等于首局就放开间隔闸门），迁移为 0，
+  // 否则老玩家（尤其灰度测试账号）会绕过「前 3 局不弹」。
+  const sinceLast = raw.gamesSinceLastInterstitial >= 99 ? 0 : raw.gamesSinceLastInterstitial;
   // 跨日只重置当日激励计数，其余闸门字段保留（它们与日期无关）
   if (raw.statDate !== today) {
-    return { ...raw, rewardedCountToday: 0, statDate: today };
+    return { ...raw, gamesSinceLastInterstitial: sinceLast, rewardedCountToday: 0, statDate: today };
   }
-  return raw;
+  return sinceLast === raw.gamesSinceLastInterstitial
+    ? raw
+    : { ...raw, gamesSinceLastInterstitial: sinceLast };
 }
 
 export function saveAdState(s: AdState): boolean {

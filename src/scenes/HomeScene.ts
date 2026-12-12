@@ -25,8 +25,10 @@ import { Scene, type SceneContext } from './Scene';
 import type { LevelBank } from '../managers/LevelBank';
 import { levelsOf } from '../managers/LevelBank';
 import type { Difficulty, UserProfile } from '../managers/Storage';
-import { countCleared, loadBoard, loadProfile, saveProfile } from '../managers/Storage';
-import { getEntryProgress } from '../managers/EntryPlan';
+import { countCleared, loadBoard, loadDailyRecords, loadProfile, saveProfile } from '../managers/Storage';
+import { getEntryProgress, ENTRY_TUTORIAL_4X4_COUNT } from '../managers/EntryPlan';
+import { getDailyLevel, currentStreak } from '../core/DailyMapper';
+import { toast } from '../utils/platform';
 import { clear, drawText, fillCircle, fillRoundRect, measureText } from '../ui/draw';
 import { drawButton, drawCard, onColor, withAlpha } from '../ui/components';
 import { drawIcon } from '../ui/icons';
@@ -73,6 +75,8 @@ export class HomeScene extends Scene {
   private profile: UserProfile | null = null;
   private activeTab: Difficulty = 'ENTRY';
   private tabInitialized = false;
+  /** 教学刚完成时自动切到 EASY 一次；之后尊重玩家手动切回入门的选择 */
+  private tutorialDoneTabApplied = false;
   private hits: HitArea[] = [];
   private payload: HomePayload | null = null;
   private settingsModal = new SettingsModal();
@@ -86,10 +90,14 @@ export class HomeScene extends Scene {
     this.payload = payload as HomePayload;
     this.bank = this.payload.bank;
     this.profile = loadProfile();
+    const entry = getEntryProgress(this.bank, this.profile);
     if (!this.tabInitialized) {
-      const entry = getEntryProgress(this.bank, this.profile);
       this.activeTab = entry.tutorialDone ? 'EASY' : 'ENTRY';
       this.tabInitialized = true;
+      this.tutorialDoneTabApplied = entry.tutorialDone;
+    } else if (entry.tutorialDone && !this.tutorialDoneTabApplied) {
+      this.activeTab = 'EASY';
+      this.tutorialDoneTabApplied = true;
     }
     this.settingsModal.hide();
     this.rankModal.hide();
@@ -181,6 +189,8 @@ export class HomeScene extends Scene {
       const x = trackX + tabPad + i * (tabW + tabGap);
       const active = t.id === this.activeTab;
       const rect = { x, y: tabY + tabPad, w: tabW, h: tabH };
+      // 4×4 教学未完成前，「简单」档显示为未解锁（但仍可点，点了给提示）
+      const locked = t.id === 'EASY' && !(entryProgress?.easyUnlocked ?? true);
       if (active) {
         ctx.save();
         ctx.shadowColor = withAlpha(accent, 0.22);
@@ -189,12 +199,14 @@ export class HomeScene extends Scene {
         fillRoundRect(ctx, rect.x, rect.y, rect.w, rect.h, RADIUS.md, accent);
         ctx.restore();
       }
-      drawText(ctx, t.label, x + tabW / 2, rect.y + rect.h / 2, {
+      const label = locked ? `${t.label} 🔒` : t.label;
+      drawText(ctx, label, x + tabW / 2, rect.y + rect.h / 2, {
         size: FONT.sm,
-        color: active ? onColor(accent) : withAlpha(theme.textGiven, 0.62),
+        color: active ? onColor(accent) : withAlpha(theme.textGiven, locked ? 0.4 : 0.62),
         weight: active ? 'bold' : 'normal',
         align: 'center',
         baseline: 'middle',
+        maxWidth: tabW - 4,
       });
       this.hits.push({
         kind: 'tab',
@@ -301,12 +313,45 @@ export class HomeScene extends Scene {
       baseline: 'middle',
     });
 
-    drawText(ctx, '每天一道，周一至周日难度递进', dailyRect.x + 22, dailyY + 61, {
+    // 连续天数 + 今日状态：这是留存的核心反馈，不能只藏在分享海报里
+    const dailyRec = loadDailyRecords();
+    const streak = currentStreak(dailyRec, today);
+    const doneToday = dailyRec.completedDates.includes(today);
+    const dailyLocked = entryProgress ? !entryProgress.tutorialDone : false;
+    const todayDiff = this.bank
+      ? getDailyLevel(this.bank, today)
+      : null;
+
+    const statusText = dailyLocked
+      ? '完成入门教学后解锁'
+      : doneToday
+        ? '今日已完成 ✓'
+        : streak > 0
+          ? `别断签 · 已连续 ${streak} 天`
+          : '今天还没挑战';
+    drawText(ctx, statusText, dailyRect.x + 22, dailyY + 61, {
       size: FONT.xs,
-      color: theme.lineBold,
+      color: !dailyLocked && (doneToday || streak > 0) ? accent : theme.lineBold,
+      weight: !dailyLocked && (doneToday || streak > 0) ? 'bold' : 'normal',
       baseline: 'middle',
     });
-    drawText(ctx, '去挑战', dailyRect.x + 22, dailyY + 84, {
+
+    // 右侧难度徽标：让玩家点之前就知道今天是什么难度
+    if (todayDiff) {
+      const diffLabel = dailyLocked ? '未解锁' : doneToday ? '已通关' : todayDiff.difficultyLabel;
+      const badgeW = Math.ceil(measureText(ctx, diffLabel, FONT.xs, 'bold')) + 20;
+      const badgeX = dailyRect.x + dailyRect.w - badgeW - 16;
+      fillRoundRect(ctx, badgeX, dailyY + 48, badgeW, 24, 999, withAlpha(theme.lineBold, 0.1));
+      drawText(ctx, diffLabel, badgeX + badgeW / 2, dailyY + 60, {
+        size: FONT.xs,
+        color: theme.lineBold,
+        weight: 'bold',
+        align: 'center',
+        baseline: 'middle',
+      });
+    }
+
+    drawText(ctx, dailyLocked ? '继续教学' : doneToday ? '看看今日成绩' : '去挑战', dailyRect.x + 22, dailyY + 84, {
       size: FONT.xs,
       color: accent,
       weight: 'bold',
@@ -341,6 +386,25 @@ export class HomeScene extends Scene {
       drawIcon(ctx, 'forward', contRect.x + contRect.w - 24, nextY + contH / 2, 16, theme.lineBold);
       this.hits.push({ kind: 'continue', difficulty: d, rect: contRect });
       nextY += contH + SPACING[3];
+    }
+
+    // ---- 新手路线提示（教学未完成时显示，给「还要多久」的确定感）----
+    if (entryProgress && !entryProgress.tutorialDone) {
+      const hintRect = { x: 24, y: nextY, w: screenW - 48, h: 44 };
+      fillRoundRect(ctx, hintRect.x, hintRect.y, hintRect.w, hintRect.h, RADIUS.md, withAlpha(accent, 0.08));
+      drawText(
+        ctx,
+        `先完成 ${entryProgress.tutorialTotal} 关入门教学，第 ${entryProgress.tutorialCleared + 1} 关进行中`,
+        hintRect.x + 14,
+        hintRect.y + hintRect.h / 2,
+        {
+          size: FONT.xs,
+          color: accent,
+          baseline: 'middle',
+          maxWidth: hintRect.w - 28,
+        }
+      );
+      nextY += hintRect.h + SPACING[3];
     }
 
     // ---- 开始新局（主按钮，贴底）----
@@ -394,11 +458,24 @@ export class HomeScene extends Scene {
     switch (h.kind) {
       case 'tab':
         if (h.difficulty && h.difficulty !== this.activeTab) {
+          // 简单档未解锁：引导回入门教学，而不是让玩家撞一个空列表
+          const entry = this.bank && this.profile ? getEntryProgress(this.bank, this.profile) : null;
+          if (h.difficulty === 'EASY' && entry && !entry.easyUnlocked) {
+            toast(`先完成 4×4 的 ${ENTRY_TUTORIAL_4X4_COUNT} 关教学，就能玩简单难度`);
+            break;
+          }
           this.activeTab = h.difficulty;
           this.ctx.markDirty();
         }
         break;
       case 'daily':
+        if (this.bank && this.profile) {
+          const entry = getEntryProgress(this.bank, this.profile);
+          if (!entry.tutorialDone) {
+            toast(`先完成 ${entry.tutorialTotal} 关入门教学，再挑战每日题目`);
+            break;
+          }
+        }
         this.payload?.onDaily();
         break;
       case 'continue':
@@ -478,5 +555,10 @@ export class HomeScene extends Scene {
       this.rankModal.setTab(action.tab);
     }
     this.ctx.markDirty();
+  }
+
+  /** 供回归测试确认默认页签切换；不参与玩法 */
+  debugActiveTab(): Difficulty {
+    return this.activeTab;
   }
 }

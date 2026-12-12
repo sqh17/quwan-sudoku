@@ -17,7 +17,7 @@ import { HomeScene } from './scenes/HomeScene';
 import { PlayScene } from './scenes/PlayScene';
 import type { LevelBank } from './managers/LevelBank';
 import { levelsOf, findLevel, resolveChallenge } from './managers/LevelBank';
-import { pickEntryLevel } from './managers/EntryPlan';
+import { pickEntryLevel, getEntryProgress } from './managers/EntryPlan';
 import type { BoardMode, Difficulty } from './managers/Storage';
 import {
   clearBoard,
@@ -26,6 +26,7 @@ import {
   loadProfile,
   saveBoard,
   saveProfile,
+  storageHasNoProfile,
 } from './managers/Storage';
 import { getDailyLevel } from './core/DailyMapper';
 import { AdManager, toastAdFailed } from './managers/AdManager';
@@ -42,6 +43,7 @@ import {
 } from './utils/platform';
 import { todayStr } from './utils/time';
 import type { ThemeId } from './ui/theme';
+import { trackLaunch, trackAd } from './utils/analytics';
 import {
   getCompletedFixtureLevel,
   makeCompletedSnapshot,
@@ -59,6 +61,7 @@ class Game {
   private bank: LevelBank | null = null;
   private ads = new AdManager();
   private audio = new AudioHaptic();
+  private isNewUser = false;
 
   private sceneContext: SceneContext;
 
@@ -88,6 +91,7 @@ class Game {
   start(): void {
     // 首启不主动写存储：部分真机在 AppService 刚启动时 storage SDK 尚未就绪。
     // 默认档案先保存在内存，等首次设置或通关时再持久化。
+    this.isNewUser = storageHasNoProfile();
     this.audio.sync(loadProfile());
 
     this.ads.init();
@@ -117,6 +121,14 @@ class Game {
   private enterInitialScene(): void {
     this.applyDevFixtures();
     const q = getLaunchQuery();
+    if (this.bank) {
+      trackLaunch({
+        scene: q.scene,
+        isNewUser: this.isNewUser,
+        fromShare: !!q.ch,
+        version: this.bank.version,
+      });
+    }
     if (q.ch && this.bank) {
       if (this.tryStartChallenge(q.ch, q.t, q.bv)) return;
     }
@@ -177,6 +189,11 @@ class Game {
 
   private async unlockTheme(theme: ThemeId): Promise<boolean> {
     const result = await this.ads.showRewarded();
+    trackAd({
+      type: 'rewarded',
+      scene: 'theme',
+      result: result === 'ok' ? 'ok' : result === 'not_ended' ? 'not_ended' : 'fail',
+    });
     this.ads.markAdEnd();
     if (result === 'not_ended') {
       toast('看完视频才能解锁主题哦');
@@ -252,6 +269,11 @@ class Game {
   private startDaily(): void {
     if (!this.bank) return;
     const dateStr = todayStr();
+    const entry = getEntryProgress(this.bank, loadProfile());
+    if (!entry.tutorialDone) {
+      toast(`先完成 ${entry.tutorialTotal} 关入门教学，再挑战每日题目`);
+      return;
+    }
     const sel = getDailyLevel(this.bank, dateStr);
     if (!sel) {
       toast('今日题目暂不可用');

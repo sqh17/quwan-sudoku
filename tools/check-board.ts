@@ -254,6 +254,20 @@ function main(): void {
     }
   }
 
+  // =========================================================================
+  console.log('\n[9] 免费提示：新局重置、残局保留（§9.2）');
+  {
+    const lv = intro[0];
+    const b = new BoardModel(lv, { hearts: 0 });
+    check('新局默认有免费提示', b.freeHintUsed === false);
+    b.freeHintUsed = true;
+    const snap = { ...b.toSnapshotBase(), elapsedSeconds: 0 };
+    check('存档记录了免费提示已用', snap.freeHintUsed === true);
+    const restored = new BoardModel(lv, { hearts: 0 });
+    restored.restore(snap);
+    check('恢复残局后免费提示仍为已用', restored.freeHintUsed === true);
+  }
+
   console.log('');
   if (failures > 0) {
     console.error(`❌ BoardModel 规则校验失败：${failures} 项\n`);

@@ -16,7 +16,11 @@ import { Scene, type SceneContext } from './Scene';
 import { BoardModel } from '../core/BoardModel';
 import type { Level, LevelBank } from '../managers/LevelBank';
 import { levelsOf } from '../managers/LevelBank';
-import { getEntryProgress, isTutorialLevel } from '../managers/EntryPlan';
+import {
+  getEntryProgress,
+  isTutorialLevel,
+  ENTRY_TUTORIAL_4X4_COUNT,
+} from '../managers/EntryPlan';
 import type { BoardMode, Difficulty } from '../managers/Storage';
 import {
   clearBoard,
@@ -42,10 +46,26 @@ import { ReviveModal, type ReviveAction } from '../ui/ReviveModal';
 import { AdManager, toastAdFailed } from '../managers/AdManager';
 import { ShareManager, type SharePayload } from '../managers/ShareManager';
 import { toast, log, getScreenInfo, isDevtools } from '../utils/platform';
+import {
+  trackAd,
+  trackClear,
+  trackFirstHint,
+  trackShare,
+  trackTutorialDone,
+} from '../utils/analytics';
 import { solveStep } from '../core/solver/humanSolver';
-import { setExplainer } from '../core/solver/techniques';
+import { setExplainer, CHAIN } from '../core/solver/techniques';
 import { makeExplainer } from '../core/solver/explain';
 import type { HintStep } from '../core/solver/types';
+
+/** 提示用的技巧链：只保留不超过 maxLevel 的技巧（保持原有等级顺序） */
+function hintChain(maxLevel: number): typeof CHAIN {
+  return maxLevel >= 99 ? CHAIN : CHAIN.filter((t) => t.level <= maxLevel);
+}
+
+function adResult(result: 'ok' | 'not_ended' | 'failed'): 'ok' | 'not_ended' | 'fail' {
+  return result === 'ok' ? 'ok' : result === 'not_ended' ? 'not_ended' : 'fail';
+}
 
 export interface PlayPayload {
   bank: LevelBank;
@@ -80,6 +100,13 @@ export class PlayScene extends Scene {
   private tutorialLevel = false;
   private showTutorialGuide = false;
   private tutorialButtonRect = { x: 0, y: 0, w: 0, h: 0 };
+  private mistakes = 0;
+  private hintsUsed = 0;
+  /** 首次提示引导：弹出时挂起本次提示，玩家确认后再执行 */
+  private showHintCoach = false;
+  private hintCoachRect = { x: 0, y: 0, w: 0, h: 0 };
+  /** 引导确认后要补执行的提示（区分免费/广告来源） */
+  private hintCoachPending: 'free' | 'rewarded' | null = null;
 
   private winModal = new WinModal();
   private reviveModal = new ReviveModal();
@@ -129,6 +156,8 @@ export class PlayScene extends Scene {
     this.winInfo = null;
     this.sharePosterPath = null;
     this.sharePosterState = 'idle';
+    this.mistakes = 0;
+    this.hintsUsed = 0;
     this.hintStep = null;
     this.hintUntil = 0;
 
@@ -161,6 +190,12 @@ export class PlayScene extends Scene {
       this.timer.reset();
       this.timer.pause(); // 新局也等首次操作启动，避免选格思考被计时
     }
+
+    // 免费提示按「每局一次」发放（规格书 §9.2）。
+    // 原来随存档持久化：通关后点「下一局」仍要立刻看广告才能用提示，
+    // 新玩家在最初几局体会不到「提示教思路」这个差异点。
+    // 恢复残局时尊重存档里已用掉的免费次数（§5.4 撤销/重玩不返还）。
+    if (!(p.resume && this.board.freeHintUsed)) this.board.freeHintUsed = false;
 
     this.refreshHintLabel();
     this.winModal.hide();
@@ -261,6 +296,11 @@ export class PlayScene extends Scene {
     // ---- 入门操作引导（仅首次教学局）----
     if (this.showTutorialGuide && this.subState === 'PLAY') {
       this.drawTutorialGuide(ctx, layout, theme);
+    }
+
+    // ---- 首次提示引导（全账号一次）----
+    if (this.showHintCoach && this.subState === 'PLAY') {
+      this.drawHintCoach(ctx, layout, theme);
     }
 
     // ---- 弹窗 ----
@@ -424,6 +464,70 @@ export class PlayScene extends Scene {
     });
   }
 
+  /**
+   * 首次提示引导卡：解释「提示教思路，不是直接给答案」。
+   *
+   * 为什么值得单独做一张卡：提示是本作的差异点（会解释技巧、标出证据格），
+   * 但新玩家点提示时预期是「帮我把这格填上」，看到高亮和讲解反而觉得没给答案。
+   * 一句话说清预期，能显著提高提示的使用率和留存。
+   */
+  private drawHintCoach(
+    ctx: CanvasRenderingContext2D,
+    layout: ReturnType<typeof computeLayout>,
+    theme: ReturnType<typeof getTheme>
+  ): void {
+    dim(ctx, layout.screenW, layout.screenH, 0.58);
+    const cardW = Math.min(layout.screenW - 64, 320);
+    const cardH = 286;
+    const cardX = (layout.screenW - cardW) / 2;
+    const cardY = (layout.screenH - cardH) / 2;
+    const cx = layout.screenW / 2;
+
+    drawCard(ctx, { x: cardX, y: cardY, w: cardW, h: cardH }, theme, { radius: 16 });
+    fillCircle(ctx, cx, cardY + 42, 24, withAlpha(theme.textUser, 0.14));
+    drawIcon(ctx, 'hint', cx, cardY + 42, 22, theme.textUser);
+
+    drawText(ctx, '提示是教你思路', cx, cardY + 82, {
+      size: FONT.lg,
+      color: theme.textGiven,
+      weight: 'bold',
+      align: 'center',
+      baseline: 'middle',
+    });
+
+    drawText(ctx, '不是直接给答案，而是告诉你这一格', cardX + 24, cardY + 120, {
+      size: FONT.sm,
+      color: theme.textGiven,
+      baseline: 'middle',
+    });
+    drawText(ctx, '为什么能填——绿色是证据，绿框是目标格。', cardX + 24, cardY + 146, {
+      size: FONT.sm,
+      color: theme.textGiven,
+      baseline: 'middle',
+    });
+    drawText(ctx, '看懂一次，下次自己就能推出来。', cardX + 24, cardY + 172, {
+      size: FONT.sm,
+      color: theme.textGiven,
+      baseline: 'middle',
+    });
+    drawText(ctx, '每局第一次提示免费，之后看视频即可', cardX + 24, cardY + 204, {
+      size: FONT.xs,
+      color: theme.lineBold,
+      baseline: 'middle',
+    });
+
+    this.hintCoachRect = {
+      x: cardX + 20,
+      y: cardY + cardH - 68,
+      w: cardW - 40,
+      h: 48,
+    };
+    drawButton(ctx, this.hintCoachRect, '知道了，看提示', theme, {
+      variant: 'primary',
+      radius: 10,
+    });
+  }
+
   private drawPauseOverlay(
     ctx: CanvasRenderingContext2D,
     layout: ReturnType<typeof computeLayout>,
@@ -469,6 +573,12 @@ export class PlayScene extends Scene {
         this.showTutorialGuide = false;
         this.ctx.markDirty();
       }
+      return true;
+    }
+
+    // 首次提示引导：整张卡片拦截，点按钮才算确认（避免误触）
+    if (this.showHintCoach) {
+      if (hitTest(x, y, this.hintCoachRect)) this.closeHintCoach();
       return true;
     }
 
@@ -550,7 +660,11 @@ export class PlayScene extends Scene {
     }
 
     this.ensureTimerRunning();
-    const res = board.input(this.selected, v, this.noteMode);
+    // 先判正确性再决定是否走笔记（§5.5）：
+    // 笔记模式下点数字，如果这个数字正好是该格的正确答案，就直接填上并退出笔记。
+    // 否则玩家在笔记模式下「蒙对」也只会加一个候选，会以为游戏坏了。
+    const isCorrect = board.solution[this.selected] === v;
+    const res = board.input(this.selected, v, this.noteMode && !isCorrect);
 
     switch (res.kind) {
       case 'ignored':
@@ -562,10 +676,15 @@ export class PlayScene extends Scene {
       case 'correct':
         this.ctx.audio.vibrate('light');
         this.ctx.audio.play(res.unitsCompleted > 0 ? 'line' : 'place');
+        // 填入正确数字后自动退出笔记模式。
+        // 不退出的话新手点完一次「笔记」，后面每次点数字都会变成加候选，
+        // 会以为「游戏坏了」，这是最伤首日体验的粘滞状态。
+        this.noteMode = false;
         this.ctx.markDirty();
         this.afterMove();
         return;
       case 'wrong':
+        this.mistakes += 1;
         this.ctx.audio.vibrate(board.heartsEnabled ? 'medium' : 'light');
         this.ctx.audio.play(board.heartsEnabled ? 'heartbreak' : 'error');
         this.ctx.markDirty();
@@ -623,11 +742,42 @@ export class PlayScene extends Scene {
   /** 提示流程：免费一次 → 之后看广告（§9.2） */
   private async doHint(): Promise<void> {
     const board = this.board!;
+
+    // 首次点提示：先教一次「提示是教思路，不是给答案」（每账号只出现一次）。
+    // 拦在真正消耗免费次数之前——否则玩家看完说明发现提示已经用掉了，会更火。
+    if (!loadProfile().hintCoachShown) {
+      this.showHintCoach = true;
+      this.hintCoachPending = board.freeHintUsed ? 'rewarded' : 'free';
+      this.ctx.markDirty();
+      return;
+    }
+
+    await this.runHint(board.freeHintUsed ? 'rewarded' : 'free');
+  }
+
+  /** 真正执行提示（免费 or 广告） */
+  private async runHint(source: 'free' | 'rewarded'): Promise<void> {
+    const board = this.board!;
     const p = this.payload!;
 
-    if (!board.freeHintUsed) {
+    if (source === 'free') {
+      const wasFirstFreeHint = !board.freeHintUsed;
       board.freeHintUsed = true;
-      this.applyHintStep();
+      const applied = this.applyHintStep(this.hintMaxLevel());
+      if (!applied) {
+        board.freeHintUsed = false;
+        this.refreshHintLabel();
+        this.ctx.markDirty();
+        return;
+      }
+      this.hintsUsed += 1;
+      if (wasFirstFreeHint) {
+        trackFirstHint({
+          mode: p.mode,
+          size: p.level.size,
+          level: p.level.maxLevel,
+        });
+      }
       this.refreshHintLabel();
       this.persist();
       return;
@@ -637,8 +787,9 @@ export class PlayScene extends Scene {
     this.timer.pause();
     const res = await p.ads.showRewarded();
     p.ads.markAdEnd();
+    trackAd({ type: 'rewarded', scene: 'hint', result: adResult(res) });
     if (res === 'ok') {
-      this.applyHintStep();
+      if (this.applyHintStep(this.hintMaxLevel())) this.hintsUsed += 1;
       this.refreshHintLabel();
       this.persist();
     } else if (res === 'not_ended') {
@@ -649,14 +800,34 @@ export class PlayScene extends Scene {
     this.ctx.markDirty();
   }
 
-  /** 跑一步求解器并应用（含 L5 链式处理，§7.2） */
-  private applyHintStep(): void {
+  /** 关闭首次提示引导，并补执行被挂起的这次提示 */
+  private closeHintCoach(): void {
+    const pending = this.hintCoachPending;
+    this.showHintCoach = false;
+    this.hintCoachPending = null;
+
+    const profile = loadProfile();
+    profile.hintCoachShown = true;
+    saveProfile(profile);
+
+    this.ctx.markDirty();
+    if (pending) void this.runHint(pending);
+  }
+
+  /**
+   * 跑一步求解器并应用（含 L5 链式处理，§7.2）
+   *
+   * @param maxLevel 只看不超过该等级的技巧。
+   *   新手教学关限制为 L1/L2：直接给「唯一余数 / 宫内排除」的结论，
+   *   而不是抛出一个 L5 消候选，让第一局就能看懂「为什么是这一格」。
+   */
+  private applyHintStep(maxLevel = 99): boolean {
     const board = this.board!;
     const st = board.toSolverState();
-    const step = solveStep(st);
+    const step = solveStep(st, hintChain(maxLevel));
     if (!step) {
       toast('当前盘面无法推导，请检查是否有填错的数字');
-      return;
+      return false;
     }
 
     this.ensureTimerRunning();
@@ -667,7 +838,7 @@ export class PlayScene extends Scene {
     // L5 只消候选不填数 → 立即再跑一次，让玩家看懂完整链路（§7.2）
     if (!step.targetCell) {
       const st2 = board.toSolverState();
-      const step2 = solveStep(st2);
+      const step2 = solveStep(st2, hintChain(maxLevel));
       if (step2?.targetCell && step2.targetValue !== undefined) {
         // 把第二步也应用掉，但高亮仍以第一步（消候选）为主，
         // 第二步的填数作为「顺带结果」呈现
@@ -678,6 +849,16 @@ export class PlayScene extends Scene {
 
     this.ctx.markDirty();
     this.afterMove();
+    return true;
+  }
+
+  /**
+   * 本局提示允许的技巧等级上限。
+   * 教学关只给 L1/L2（唯一余数、宫内排除），保证第一局的提示
+   * 一定是「能直接填一格」的结论，而不是一串候选数消减。
+   */
+  private hintMaxLevel(): number {
+    return this.payload?.mode === 'ENTRY' && this.tutorialLevel ? 2 : 99;
   }
 
   private refreshHintLabel(): void {
@@ -779,6 +960,37 @@ export class PlayScene extends Scene {
       opponentSeconds: p.opponentSeconds,
       isFirstClear,
     };
+    trackClear({
+      mode: p.mode,
+      size: p.level.size,
+      difficulty: this.difficultyLabel(p),
+      seconds: elapsed,
+      mistakes: this.mistakes,
+      hints: this.hintsUsed,
+      isBest: isNewBest,
+    });
+
+    if (entryBefore) {
+      const entryAfter = getEntryProgress(p.bank, profile);
+      if (!entryBefore.tutorialDone && entryAfter.tutorialDone) {
+        trackTutorialDone({
+          stage: 'all',
+          cleared: entryAfter.tutorialCleared,
+          total: entryAfter.tutorialTotal,
+          seconds: elapsed,
+        });
+      } else if (
+        entryBefore.tutorialCleared < ENTRY_TUTORIAL_4X4_COUNT &&
+        entryAfter.tutorialCleared >= ENTRY_TUTORIAL_4X4_COUNT
+      ) {
+        trackTutorialDone({
+          stage: '4x4',
+          cleared: entryAfter.tutorialCleared,
+          total: entryAfter.tutorialTotal,
+          seconds: elapsed,
+        });
+      }
+    }
     this.winAt = Date.now();
     this.subState = 'WIN';
     void this.prepareSharePoster();
@@ -824,7 +1036,15 @@ export class PlayScene extends Scene {
         }
 
         // 插屏频控（§9.4）：满足条件才弹
+        const eligibleForInterstitial = p.ads.canShowInterstitial();
         void p.ads.showInterstitial().then((shown) => {
+          if (eligibleForInterstitial) {
+            trackAd({
+              type: 'interstitial',
+              scene: 'next_level',
+              result: shown ? 'ok' : 'fail',
+            });
+          }
           p.onNext(nextMode, diff);
           if (shown) p.ads.markAdEnd();
         });
@@ -855,6 +1075,7 @@ export class PlayScene extends Scene {
     this.ctx.markDirty();
     void p.ads.showRewarded().then((res) => {
       p.ads.markAdEnd();
+      trackAd({ type: 'rewarded', scene: 'revive', result: adResult(res) });
       if (res === 'ok') {
         this.board!.hearts = 1;
         this.reviveModal.hide();
@@ -883,7 +1104,8 @@ export class PlayScene extends Scene {
 
   private shareCurrent(): void {
     const info = this.buildShareInfo();
-    if (!info) {
+    const p = this.payload;
+    if (!info || !p) {
       toast('当前战绩暂不可分享');
       return;
     }
@@ -897,6 +1119,11 @@ export class PlayScene extends Scene {
     if (this.sharePosterState === 'idle' || this.sharePosterState === 'loading') {
       if (this.sharePosterState === 'idle') void this.prepareSharePoster();
       const shared = this.shareManager.share(info);
+      trackShare({
+        channel: 'friend',
+        from: p.mode,
+        result: shared ? 'ok' : 'fail',
+      });
       if (!shared) toast('当前环境暂不支持分享');
       return;
     }
@@ -904,6 +1131,11 @@ export class PlayScene extends Scene {
       info,
       this.sharePosterState === 'ready' ? (this.sharePosterPath ?? undefined) : undefined
     );
+    trackShare({
+      channel: 'friend',
+      from: p.mode,
+      result: shared ? 'ok' : 'fail',
+    });
     if (!shared) {
       toast('当前环境暂不支持分享');
     }
@@ -1001,5 +1233,54 @@ export class PlayScene extends Scene {
       elapsed: this.timer.seconds(),
       subState: this.subState,
     };
+  }
+
+  /** 供冒烟测试：笔记模式与免费提示是新手最容易「卡住」的两个状态 */
+  debugFlags(): {
+    noteMode: boolean;
+    freeHintUsed: boolean;
+    cellValue: number;
+    notes: number[];
+    hintCoachShown: boolean;
+    hintCoachOpen: boolean;
+    mistakes: number;
+    hintsUsed: number;
+  } | null {
+    if (!this.board) return null;
+    return {
+      noteMode: this.noteMode,
+      freeHintUsed: this.board.freeHintUsed,
+      cellValue: this.selected >= 0 ? this.board.valueAt(this.selected) : 0,
+      notes: this.selected >= 0 ? this.board.notesAt(this.selected) : [],
+      hintCoachShown: loadProfile().hintCoachShown,
+      hintCoachOpen: this.showHintCoach,
+      mistakes: this.mistakes,
+      hintsUsed: this.hintsUsed,
+    };
+  }
+
+  /** 供冒烟测试：确认首次提示引导（等价于点「知道了」） */
+  debugConfirmHintCoach(): void {
+    if (this.showHintCoach) this.closeHintCoach();
+  }
+
+  /** 供冒烟测试：按工具 id 触发（避开坐标计算，直接验证状态机） */
+  debugTapTool(id: ToolHit['id']): void {
+    this.handleTool(id);
+  }
+
+  /** 供冒烟测试：填入一个数字（等价于点键盘） */
+  debugTapKey(v: number): void {
+    this.handleKey(v);
+  }
+
+  /** 供冒烟测试：选中格子（等价于点棋盘） */
+  debugSelect(index: number): void {
+    this.selected = index;
+  }
+
+  /** 供冒烟测试：走真机分享路径并记录埋点 */
+  debugShare(): void {
+    this.shareCurrent();
   }
 }

@@ -198,6 +198,8 @@ export class AdManager {
    */
   canShowInterstitial(now = Date.now()): boolean {
     const s = this.adState;
+    // onGameFinished 会先自增 totalGamesPlayed，所以「刚打完第 3 局」时它已经是 3。
+    // 必须用 <=：用 < 会让第 3 局结束就放行，等于前 3 局只挡了 2 局。
     if (s.totalGamesPlayed <= INTERSTITIAL.MIN_TOTAL_GAMES) return false;
     if (s.gamesSinceLastInterstitial < INTERSTITIAL.MIN_GAMES_SINCE_LAST) return false;
     if (now - s.lastAdEndTs < INTERSTITIAL.MIN_INTERVAL_MS) return false;
