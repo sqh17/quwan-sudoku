@@ -51,12 +51,12 @@ src/
 
 | 产物 | 体积 |
 |---|---|
-| `game.js` | 85.0 KB（预算 400 KB 的 21%） |
+| `game.js` | 85.8 KB（预算 400 KB 的 21%） |
 | `game.json` / `project.config.json` | < 1 KB |
 | `openDataContext/index.js` | 6.1 KB |
 | `assets/levels/*.json`（5 个） | 277 KB |
 | 音效（7 个 m4a） | 39 KB |
-| **合计** | **408 KB（主包上限 4 MB 的 10.0%）** |
+| **合计** | **408.6 KB（主包上限 4 MB 的 10.0%）** |
 
 ## 常用验证
 
@@ -71,6 +71,7 @@ npm run check:explain    # 模板数量 / 占位符 / 实跑 / 中文量词
 npm run check:daily      # 364 天映射、星期难度、跨年边界、池不重复
 npm run check:entry      # 入门 20 + 40 教学线、练习池、阶段切换
 npm run check:rank       # 开放数据域累计榜/今日榜排序与过滤
+npm run check:storage    # 真机存储失败降级与内存缓存
 npm run check:board      # BoardModel 规则（输入/红心/撤销/笔记/存档往返）
 npm run smoke            # Node 里 mock wx + Canvas，跑「启动→大厅→渲染」
 npm run perf             # 性能测试
@@ -310,6 +311,18 @@ devEntry=6x6&devSave=completed  构造一份已完成的 6×6 存档
 
 - **问题**: 分享链接缺失 `bv` 时仍会被接受；通关弹窗三个按钮在 320px 小屏上，“分享战绩”文字空间过紧。
 - **解决**: `resolveChallenge()` 将缺失 `bv` 与版本不一致统一处理为同难度降级；三按钮布局中的分享按钮文案改为“分享”。同时将 `.workbuddy-ai/` 加入 `.gitignore`，避免编辑器私有记忆误提交。
+
+#### 34. 真机启动期 storage 写入失败 (2026-12-12) —— 已修复
+
+- **问题**: 真机启动报 `APP-SERVICE-SDK:setStorageSync:fail TypeError: Failed to fetch`，首次档案写入失败后又误清理旧存档并重试。
+- **原因**: `Game.start()` 过早主动写默认档案；`rawGet` 无法区分“存储为空”和“读取失败”；`rawSet` 对所有错误都执行存档清理。
+- **解决**: 取消启动预写，默认档案先保存在内存；新增内存读写缓存；只有明确的容量不足错误才清理旧存档；普通 storage SDK 不可用时本次会话继续运行，恢复后正常持久化。新增 `check:storage` 回归测试。
+
+#### 35. 真机首次点击分享无响应 (2026-12-12) —— 已修复
+
+- **问题**: 入门首次通关后点击“分享”没有反应；开发者工具中尤其明显。
+- **原因**: 开发者工具不会真正拉起小游戏分享面板；同时海报生成期间首次点击会被拦截，弹窗又被提前关闭。
+- **解决**: 分享操作不再提前关闭结算弹窗；开发者工具显示明确提示；真机上即使海报尚未生成也立即拉起分享，避免第一次点击被吞。海报导出增加 1.5 秒超时，超时后降级为无图分享。
 
 ## 架构决策记录
 
