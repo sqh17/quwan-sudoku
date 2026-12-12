@@ -64,6 +64,12 @@ export interface UserProfile {
    * 跨局、跨难度都只该出现一次。
    */
   hintCoachShown: boolean;
+  /** 是否跳过了首局三步操作教学，跳过状态跨局持久化 */
+  tutorialGuideSkipped: boolean;
+  /** 是否完成过 4×4 唯一余数操作教学 */
+  uniqueGuideSeen: boolean;
+  /** 是否完成过 6×6 排除法操作教学 */
+  exclusionGuideSeen: boolean;
 }
 
 export type SymbolKind = 'NUMBER' | 'ANIMAL' | 'PLANET' | 'FRUIT';
@@ -128,6 +134,9 @@ export function defaultProfile(): UserProfile {
     vibrateOn: true,
     totalCleared: 0,
     hintCoachShown: false,
+    tutorialGuideSkipped: false,
+    uniqueGuideSeen: false,
+    exclusionGuideSeen: false,
   };
 }
 
@@ -299,6 +308,15 @@ function migrateProfile(raw: Partial<UserProfile>): UserProfile {
   // 兜底：旧档没有 hintCoachShown，视为未看过（老玩家也值得看一次）
   if (typeof merged.hintCoachShown !== 'boolean') {
     merged.hintCoachShown = base.hintCoachShown;
+  }
+  if (typeof merged.tutorialGuideSkipped !== 'boolean') {
+    merged.tutorialGuideSkipped = base.tutorialGuideSkipped;
+  }
+  if (typeof merged.uniqueGuideSeen !== 'boolean') {
+    merged.uniqueGuideSeen = base.uniqueGuideSeen;
+  }
+  if (typeof merged.exclusionGuideSeen !== 'boolean') {
+    merged.exclusionGuideSeen = base.exclusionGuideSeen;
   }
   return merged;
 }

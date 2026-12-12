@@ -36,11 +36,22 @@ import { recordDailyCompletion, currentStreak } from '../core/DailyMapper';
 import { GameTimer, formatTime } from '../utils/time';
 import { computeLayout, FONT, hitTest } from '../utils/layout';
 import { getTheme } from '../ui/theme';
-import { clear, dim, drawText, fillCircle, fillRoundRect } from '../ui/draw';
+import {
+  clear,
+  dim,
+  drawText,
+  fillCircle,
+  fillRoundRect,
+} from '../ui/draw';
 import { drawButton, drawCard, withAlpha } from '../ui/components';
 import { drawIcon } from '../ui/icons';
 import { drawBoard, drawHud, drawKeypad, drawToolbar } from '../ui/BoardRenderer';
 import type { KeyHit, ToolHit } from '../ui/BoardRenderer';
+import {
+  TutorialGuide,
+  type TutorialKind,
+  type TutorialStep,
+} from '../ui/TutorialGuide';
 import { WinModal, type WinAction, type WinInfo } from '../ui/WinModal';
 import { ReviveModal, type ReviveAction } from '../ui/ReviveModal';
 import { AdManager, toastAdFailed } from '../managers/AdManager';
@@ -98,8 +109,7 @@ export class PlayScene extends Scene {
   private noteMode = false;
   private subState: SubState = 'PLAY';
   private tutorialLevel = false;
-  private showTutorialGuide = false;
-  private tutorialButtonRect = { x: 0, y: 0, w: 0, h: 0 };
+  private tutorialGuide: TutorialGuide | null = null;
   private mistakes = 0;
   private hintsUsed = 0;
   /** 首次提示引导：弹出时挂起本次提示，玩家确认后再执行 */
@@ -145,11 +155,26 @@ export class PlayScene extends Scene {
     this.ctx.audio.sync(profile);
     const entryProgress = getEntryProgress(p.bank, profile);
     this.tutorialLevel = p.mode === 'ENTRY' && isTutorialLevel(p.bank, p.level.id);
-    this.showTutorialGuide =
-      this.tutorialLevel && !p.resume && entryProgress.tutorialCleared === 0;
+    let guideKind: TutorialKind | null = null;
+    if (this.tutorialLevel && !p.resume && !profile.tutorialGuideSkipped) {
+      if (
+        p.level.size === 4 &&
+        entryProgress.tutorialCleared === 0 &&
+        !profile.uniqueGuideSeen
+      ) {
+        guideKind = 'unique';
+      } else if (
+        p.level.size === 6 &&
+        entryProgress.stage === '6x6' &&
+        !profile.exclusionGuideSeen
+      ) {
+        guideKind = 'exclusion';
+      }
+    }
 
     const hearts = p.mode === 'MEDIUM' || p.mode === 'HARD' ? 3 : 0;
     this.board = new BoardModel(p.level, { hearts });
+    this.tutorialGuide = new TutorialGuide(this.board, guideKind);
     this.selected = -1;
     this.noteMode = false;
     this.subState = 'PLAY';
@@ -294,8 +319,8 @@ export class PlayScene extends Scene {
     if (this.hintStep) this.drawHintBar(ctx, layout, theme, this.hintStep);
 
     // ---- 入门操作引导（仅首次教学局）----
-    if (this.showTutorialGuide && this.subState === 'PLAY') {
-      this.drawTutorialGuide(ctx, layout, theme);
+    if (this.tutorialGuide?.active && this.subState === 'PLAY') {
+      this.tutorialGuide.draw(ctx, layout, theme, this.keyHits);
     }
 
     // ---- 首次提示引导（全账号一次）----
@@ -409,61 +434,6 @@ export class PlayScene extends Scene {
     });
   }
 
-  private drawTutorialGuide(
-    ctx: CanvasRenderingContext2D,
-    layout: ReturnType<typeof computeLayout>,
-    theme: ReturnType<typeof getTheme>
-  ): void {
-    dim(ctx, layout.screenW, layout.screenH, 0.58);
-    const cardW = Math.min(layout.screenW - 64, 320);
-    const cardH = 310;
-    const cardX = (layout.screenW - cardW) / 2;
-    const cardY = (layout.screenH - cardH) / 2;
-    const cx = layout.screenW / 2;
-
-    drawCard(ctx, { x: cardX, y: cardY, w: cardW, h: cardH }, theme, { radius: 16 });
-    fillCircle(ctx, cx, cardY + 42, 24, withAlpha(theme.textUser, 0.14));
-    drawIcon(ctx, 'grid', cx, cardY + 42, 22, theme.textUser);
-    drawText(ctx, '入门教学', cx, cardY + 82, {
-      size: FONT.lg,
-      color: theme.textGiven,
-      weight: 'bold',
-      align: 'center',
-      baseline: 'middle',
-    });
-    drawText(ctx, '1  先点一个空格', cardX + 26, cardY + 122, {
-      size: FONT.sm,
-      color: theme.textGiven,
-      baseline: 'middle',
-    });
-    drawText(ctx, '2  再点数字键填入', cardX + 26, cardY + 154, {
-      size: FONT.sm,
-      color: theme.textGiven,
-      baseline: 'middle',
-    });
-    drawText(ctx, '3  填错会自动清空', cardX + 26, cardY + 186, {
-      size: FONT.sm,
-      color: theme.textGiven,
-      baseline: 'middle',
-    });
-    drawText(ctx, '填错不会写入棋盘，可以放心练习', cardX + 26, cardY + 216, {
-      size: FONT.xs,
-      color: theme.lineBold,
-      baseline: 'middle',
-    });
-
-    this.tutorialButtonRect = {
-      x: cardX + 20,
-      y: cardY + cardH - 68,
-      w: cardW - 40,
-      h: 48,
-    };
-    drawButton(ctx, this.tutorialButtonRect, '开始第 1 关', theme, {
-      variant: 'primary',
-      radius: 10,
-    });
-  }
-
   /**
    * 首次提示引导卡：解释「提示教思路，不是直接给答案」。
    *
@@ -568,11 +538,8 @@ export class PlayScene extends Scene {
     const board = this.board;
     if (!board) return false;
 
-    if (this.showTutorialGuide) {
-      if (hitTest(x, y, this.tutorialButtonRect)) {
-        this.showTutorialGuide = false;
-        this.ctx.markDirty();
-      }
+    if (this.tutorialGuide?.active) {
+      this.handleTutorialTouch(x, y);
       return true;
     }
 
@@ -649,6 +616,60 @@ export class PlayScene extends Scene {
     return false;
   }
 
+  private handleTutorialTouch(x: number, y: number): void {
+    const guide = this.tutorialGuide;
+    if (!guide) return;
+    const action = guide.touch(x, y, this.ctx.layout, this.keyHits);
+    switch (action.kind) {
+      case 'selected':
+        this.selected = action.index;
+        this.ctx.audio.play('tap');
+        this.ctx.markDirty();
+        break;
+      case 'advance':
+        this.ctx.audio.play('tap');
+        this.ctx.markDirty();
+        break;
+      case 'fill':
+        this.selected = action.index;
+        this.handleKey(action.value);
+        break;
+      case 'skip':
+        this.skipTutorialGuide();
+        break;
+      case 'prompt':
+        if (action.message) toast(action.message);
+        break;
+    }
+  }
+
+  private skipTutorialGuide(): void {
+    this.tutorialGuide?.complete();
+    const profile = loadProfile();
+    profile.tutorialGuideSkipped = true;
+    saveProfile(profile);
+    toast('已跳过分步教学，可随时开始自由练习');
+    this.ctx.markDirty();
+  }
+
+  private completeTutorialGuide(): void {
+    const kind = this.tutorialGuide?.currentKind;
+    const value = this.tutorialGuide?.complete() ?? 0;
+    if (kind) {
+      const profile = loadProfile();
+      if (kind === 'unique') profile.uniqueGuideSeen = true;
+      if (kind === 'exclusion') profile.exclusionGuideSeen = true;
+      saveProfile(profile);
+    }
+    toast(
+      kind === 'exclusion' && value
+        ? `${value} 只能放这里，排除法完成`
+        : value
+          ? `对了，只缺 ${value}。继续完成这一关吧`
+          : '继续完成这一关吧'
+    );
+  }
+
   // ==========================================================================
   // 交互处理
   // ==========================================================================
@@ -680,6 +701,10 @@ export class PlayScene extends Scene {
         // 不退出的话新手点完一次「笔记」，后面每次点数字都会变成加候选，
         // 会以为「游戏坏了」，这是最伤首日体验的粘滞状态。
         this.noteMode = false;
+        const guide = this.tutorialGuide;
+        if (guide?.currentStep === 'TAP_NUMBER' && guide.targetIndex === this.selected) {
+          this.completeTutorialGuide();
+        }
         this.ctx.markDirty();
         this.afterMove();
         return;
@@ -1245,6 +1270,11 @@ export class PlayScene extends Scene {
     hintCoachOpen: boolean;
     mistakes: number;
     hintsUsed: number;
+    tutorialStep: TutorialStep;
+    tutorialKind: TutorialKind | null;
+    tutorialTargetIndex: number;
+    tutorialValue: number;
+    tutorialGuideSkipped: boolean;
   } | null {
     if (!this.board) return null;
     return {
@@ -1256,6 +1286,11 @@ export class PlayScene extends Scene {
       hintCoachOpen: this.showHintCoach,
       mistakes: this.mistakes,
       hintsUsed: this.hintsUsed,
+      tutorialStep: this.tutorialGuide?.currentStep ?? 'OFF',
+      tutorialKind: this.tutorialGuide?.currentKind ?? null,
+      tutorialTargetIndex: this.tutorialGuide?.targetIndex ?? -1,
+      tutorialValue: this.tutorialGuide?.targetValue ?? 0,
+      tutorialGuideSkipped: loadProfile().tutorialGuideSkipped,
     };
   }
 
@@ -1283,4 +1318,5 @@ export class PlayScene extends Scene {
   debugShare(): void {
     this.shareCurrent();
   }
+
 }

@@ -58,6 +58,9 @@ async function main(): Promise<void> {
   const storage = await import('../src/managers/Storage');
   const profile = storage.defaultProfile();
   profile.totalCleared = 9;
+  check('默认未跳过分步教学', profile.tutorialGuideSkipped === false);
+  check('默认未完成唯一余数教学', profile.uniqueGuideSeen === false);
+  check('默认未完成排除法教学', profile.exclusionGuideSeen === false);
 
   console.log('\n[1] 非容量错误不清理旧存档');
   check('首次写入返回失败但不抛异常', storage.saveProfile(profile) === false);

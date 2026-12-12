@@ -258,7 +258,13 @@ async function main(): Promise<void> {
   check('有 fillText 调用（文字）', stats.fillText > 0, `实际 ${stats.fillText}`);
 
   const joined = stats.texts.join('|');
-  const mustHave = ['趣玩数独', '开始入门教学', '每日挑战'];
+  const mustHave = [
+    '趣玩数独',
+    '开始入门教学',
+    '每日挑战',
+    '今日待挑战',
+    '入门路线',
+  ];
   for (const t of mustHave) {
     check(`文案「${t}」已渲染`, joined.includes(t), `实际文本=${joined}`);
   }
@@ -329,6 +335,25 @@ async function main(): Promise<void> {
   const settingsProfile = defaultProfile();
   const audio = new AudioHaptic();
   let uiError = '';
+  let tutorialInitialStep = '';
+  let tutorialInitialText = '';
+  let modalUiText = '';
+  let tutorialReadStep = '';
+  let tutorialTapStep = '';
+  let tutorialFinalStep = '';
+  let tutorialFinalValue = 0;
+  let tutorialRuleText = '';
+  let tutorialSkipPersisted = false;
+  let tutorialHiddenStep = '';
+  let exclusionInitialStep = '';
+  let exclusionAfterDigitStep = '';
+  let exclusionRuleText = '';
+  let exclusionAfterUnitStep = '';
+  let exclusionTargetStep = '';
+  let exclusionFinalStep = '';
+  let exclusionFinalValue = 0;
+  let exclusionSeen = false;
+  let exclusionRepeatStep = '';
   try {
     drawBoard(uiCtx, board, uiLayout, theme, { selected: 1, flashing: 2 });
     drawHud(uiCtx, uiLayout, theme, {
@@ -390,17 +415,244 @@ async function main(): Promise<void> {
       onNext: () => undefined,
     });
     guideScene.draw();
+    tutorialInitialText = uiStats.texts.join('|');
+    modalUiText = tutorialInitialText;
+    check(
+      '设置弹窗已渲染',
+      modalUiText.includes('设置') && modalUiText.includes('外观主题'),
+      `实际文本=${modalUiText}`
+    );
+    check(
+      '排行榜降级状态已渲染',
+      modalUiText.includes('好友排行榜') && modalUiText.includes('排行榜暂不可用'),
+      `实际文本=${modalUiText}`
+    );
+    tutorialInitialStep = guideScene.debugFlags()?.tutorialStep ?? '';
+    const targetIndex = guideScene.debugFlags()?.tutorialTargetIndex ?? -1;
+    const targetValue = guideScene.debugFlags()?.tutorialValue ?? 0;
+    const targetRow = Math.floor(targetIndex / level.size);
+    const targetCol = targetIndex % level.size;
+    const cellSize = uiLayout.board.cellSize;
+    guideScene.onTouchStart(
+      uiLayout.board.x + (targetCol + 0.5) * cellSize,
+      uiLayout.board.y + (targetRow + 0.5) * cellSize
+    );
+    tutorialReadStep = guideScene.debugFlags()?.tutorialStep ?? '';
+    uiStats.texts.length = 0;
+    guideScene.draw();
+    tutorialRuleText = uiStats.texts.join('|');
+    guideScene.onTouchStart(20, uiLayout.toolbar.y + 10);
+    tutorialTapStep = guideScene.debugFlags()?.tutorialStep ?? '';
+
+    const wrongValue = targetValue === 1 ? 2 : 1;
+    const wrongKey = uiLayout.keyRects[wrongValue - 1];
+    guideScene.onTouchStart(
+      wrongKey.x + wrongKey.w / 2,
+      wrongKey.y + wrongKey.h / 2
+    );
+    check(
+      '教学关点错数字不推进步骤',
+      guideScene.debugFlags()?.tutorialStep === 'TAP_NUMBER',
+      `实际 ${guideScene.debugFlags()?.tutorialStep}`
+    );
+
+    const targetKey = uiLayout.keyRects[targetValue - 1];
+    guideScene.onTouchStart(
+      targetKey.x + targetKey.w / 2,
+      targetKey.y + targetKey.h / 2
+    );
+    tutorialFinalStep = guideScene.debugFlags()?.tutorialStep ?? '';
+    tutorialFinalValue = guideScene.debugFlags()?.cellValue ?? 0;
+
+    const guideStorage = await import('../src/managers/Storage');
+    const guidePlan = await import('../src/managers/EntryPlan');
+    const skipProfile = guideStorage.defaultProfile();
+    skipProfile.uniqueGuideSeen = false;
+    skipProfile.exclusionGuideSeen = false;
+    skipProfile.tutorialGuideSkipped = false;
+    guideStorage.saveProfile(skipProfile);
+
+    const skipScene = new PlayScene({
+      canvas: uiCtx.canvas as unknown as Canvas,
+      ctx: uiCtx,
+      layout: uiLayout,
+      audio,
+      markDirty: () => undefined,
+      goto: () => undefined,
+    });
+    skipScene.onEnter({
+      bank: smokeBank,
+      mode: 'ENTRY',
+      level,
+      resume: false,
+      ads: new AdManager(),
+      onExit: () => undefined,
+      onNext: () => undefined,
+    });
+    skipScene.draw();
+    skipScene.onTouchStart(uiLayout.screenW - 40, uiLayout.toolbar.y + 10);
+    tutorialSkipPersisted = skipScene.debugFlags()?.tutorialGuideSkipped === true;
+
+    const hiddenGuideScene = new PlayScene({
+      canvas: uiCtx.canvas as unknown as Canvas,
+      ctx: uiCtx,
+      layout: uiLayout,
+      audio,
+      markDirty: () => undefined,
+      goto: () => undefined,
+    });
+    hiddenGuideScene.onEnter({
+      bank: smokeBank,
+      mode: 'ENTRY',
+      level,
+      resume: false,
+      ads: new AdManager(),
+      onExit: () => undefined,
+      onNext: () => undefined,
+    });
+    tutorialHiddenStep = hiddenGuideScene.debugFlags()?.tutorialStep ?? '';
+
+    const exclusionLevel = guidePlan.buildEntryPlan(smokeBank).tutorial6[0];
+    if (!exclusionLevel) throw new Error('缺少 6×6 教学题');
+    const exclusionProfile = guideStorage.defaultProfile();
+    for (const level4 of guidePlan.buildEntryPlan(smokeBank).tutorial4) {
+      guideStorage.markCleared(exclusionProfile, level4.id, 'ENTRY', smokeBank.intro.length);
+    }
+    exclusionProfile.uniqueGuideSeen = true;
+    exclusionProfile.exclusionGuideSeen = false;
+    exclusionProfile.tutorialGuideSkipped = false;
+    guideStorage.saveProfile(exclusionProfile);
+
+    const exclusionLayout = computeLayout(
+      {
+        width: 375,
+        height: 667,
+        pixelRatio: 2,
+        safeArea: { top: 20, left: 0, right: 375, bottom: 667, width: 375, height: 647 },
+        statusBarHeight: 20,
+        safeAreaTop: 20,
+        platform: 'ios',
+      },
+      { n: 6 }
+    );
+    const exclusionScene = new PlayScene({
+      canvas: uiCtx.canvas as unknown as Canvas,
+      ctx: uiCtx,
+      layout: exclusionLayout,
+      audio,
+      markDirty: () => undefined,
+      goto: () => undefined,
+    });
+    exclusionScene.onEnter({
+      bank: smokeBank,
+      mode: 'ENTRY',
+      level: exclusionLevel,
+      resume: false,
+      ads: new AdManager(),
+      onExit: () => undefined,
+      onNext: () => undefined,
+    });
+    exclusionScene.draw();
+    exclusionInitialStep = exclusionScene.debugFlags()?.tutorialStep ?? '';
+    const exclusionDigit = exclusionScene.debugFlags()?.tutorialValue ?? 0;
+    const digitKey = exclusionLayout.keyRects[exclusionDigit - 1];
+    exclusionScene.onTouchStart(digitKey.x + digitKey.w / 2, digitKey.y + digitKey.h / 2);
+    exclusionAfterDigitStep = exclusionScene.debugFlags()?.tutorialStep ?? '';
+
+    uiStats.texts.length = 0;
+    exclusionScene.draw();
+    exclusionRuleText = uiStats.texts.join('|');
+    exclusionScene.onTouchStart(20, exclusionLayout.toolbar.y + 10);
+    exclusionAfterUnitStep = exclusionScene.debugFlags()?.tutorialStep ?? '';
+
+    const exclusionTargetIndex = exclusionScene.debugFlags()?.tutorialTargetIndex ?? -1;
+    const exclusionRow = Math.floor(exclusionTargetIndex / 6);
+    const exclusionCol = exclusionTargetIndex % 6;
+    exclusionScene.onTouchStart(
+      exclusionLayout.board.x + (exclusionCol + 0.5) * exclusionLayout.board.cellSize,
+      exclusionLayout.board.y + (exclusionRow + 0.5) * exclusionLayout.board.cellSize
+    );
+    exclusionTargetStep = exclusionScene.debugFlags()?.tutorialStep ?? '';
+
+    exclusionScene.onTouchStart(digitKey.x + digitKey.w / 2, digitKey.y + digitKey.h / 2);
+    exclusionFinalStep = exclusionScene.debugFlags()?.tutorialStep ?? '';
+    exclusionFinalValue = exclusionScene.debugFlags()?.cellValue ?? 0;
+    exclusionSeen = guideStorage.loadProfile().exclusionGuideSeen;
+
+    const exclusionRepeatScene = new PlayScene({
+      canvas: uiCtx.canvas as unknown as Canvas,
+      ctx: uiCtx,
+      layout: exclusionLayout,
+      audio,
+      markDirty: () => undefined,
+      goto: () => undefined,
+    });
+    exclusionRepeatScene.onEnter({
+      bank: smokeBank,
+      mode: 'ENTRY',
+      level: exclusionLevel,
+      resume: false,
+      ads: new AdManager(),
+      onExit: () => undefined,
+      onNext: () => undefined,
+    });
+    exclusionRepeatStep = exclusionRepeatScene.debugFlags()?.tutorialStep ?? '';
   } catch (e) {
     uiError = String(e);
   }
   check('棋盘页与弹窗绘制无异常', uiError === '', uiError);
   const uiText = uiStats.texts.join('|');
-  check('对局 HUD 已渲染', uiText.includes('00:42'), `实际文本=${uiText}`);
-  check('通关弹窗已渲染', uiText.includes('通关'), `实际文本=${uiText}`);
-  check('复活弹窗已渲染', uiText.includes('红心用完了'), `实际文本=${uiText}`);
-  check('设置弹窗已渲染', uiText.includes('设置') && uiText.includes('外观主题'), `实际文本=${uiText}`);
-  check('排行榜降级状态已渲染', uiText.includes('好友排行榜') && uiText.includes('排行榜暂不可用'), `实际文本=${uiText}`);
-  check('首次入门教学引导已渲染', uiText.includes('先点一个空格') && uiText.includes('开始第 1 关'), `实际文本=${uiText}`);
+  check('对局 HUD 已渲染', modalUiText.includes('00:42'), `实际文本=${modalUiText}`);
+  check('通关弹窗已渲染', modalUiText.includes('通关'), `实际文本=${modalUiText}`);
+  check('复活弹窗已渲染', modalUiText.includes('红心用完了'), `实际文本=${modalUiText}`);
+  check(
+    '首次入门教学从选格开始',
+    tutorialInitialStep === 'SELECT_CELL' && tutorialInitialText.includes('第 1 步 · 找空格'),
+    `步骤=${tutorialInitialStep} 文本=${tutorialInitialText}`
+  );
+  check('点击目标空格后进入规则说明', tutorialReadStep === 'READ_RULE', `实际 ${tutorialReadStep}`);
+  check(
+    '规则说明包含唯一余数依据',
+    tutorialRuleText.includes('第 2 步') && tutorialRuleText.includes('只缺'),
+    `实际文本=${tutorialRuleText}`
+  );
+  check('确认规则后进入数字选择', tutorialTapStep === 'TAP_NUMBER', `实际 ${tutorialTapStep}`);
+  check(
+    '点对数字后完成引导并填入正确值',
+    tutorialFinalStep === 'OFF' && tutorialFinalValue > 0,
+    `步骤=${tutorialFinalStep} 值=${tutorialFinalValue}`
+  );
+  check('跳过分步教学会持久化', tutorialSkipPersisted);
+  check('已跳过的新局不再显示分步教学', tutorialHiddenStep === 'OFF', `实际 ${tutorialHiddenStep}`);
+  check(
+    '6×6 排除法教学从选数字开始',
+    exclusionInitialStep === 'EXCLUSION_PICK_DIGIT',
+    `实际 ${exclusionInitialStep}`
+  );
+  check(
+    '选中数字后展示排除关系',
+    exclusionAfterDigitStep === 'EXCLUSION_READ_UNIT' &&
+      exclusionRuleText.includes('第 2 步 · 用排除法') &&
+      exclusionRuleText.includes('其他空格都被挡住了'),
+    `步骤=${exclusionAfterDigitStep} 文本=${exclusionRuleText}`
+  );
+  check(
+    '排除说明后指出唯一位置',
+    exclusionAfterUnitStep === 'TAP_CELL',
+    `实际 ${exclusionAfterUnitStep}`
+  );
+  check(
+    '点击唯一格后进入填数',
+    exclusionTargetStep === 'TAP_NUMBER',
+    `实际 ${exclusionTargetStep}`
+  );
+  check(
+    '排除法教学完成并填入目标数字',
+    exclusionFinalStep === 'OFF' && exclusionFinalValue > 0,
+    `步骤=${exclusionFinalStep} 值=${exclusionFinalValue}`
+  );
+  check('排除法教学完成状态已持久化', exclusionSeen);
+  check('排除法教学不会重复显示', exclusionRepeatStep === 'OFF', `实际 ${exclusionRepeatStep}`);
   check('音效播放器已复用并播放 tap', audioPlays.some((src) => src.endsWith('tap.m4a')));
   const beforeMute = audioPlays.length;
   audio.setSoundEnabled(false);
@@ -556,7 +808,7 @@ async function main(): Promise<void> {
   const profileKeys = [...storage.keys()].filter((k) => k.includes('USER_PROFILE'));
   check('已写入用户档案', profileKeys.length > 0, `keys=${[...storage.keys()].join(',')}`);
 
-  const [{ HomeScene }, { buildEntryPlan }, { markCleared, saveProfile: persistProfile }] =
+  const [{ HomeScene }, { buildEntryPlan }, { clearBoard, markCleared, saveProfile: persistProfile }] =
     await Promise.all([
       import('../src/scenes/HomeScene'),
       import('../src/managers/EntryPlan'),
@@ -570,11 +822,14 @@ async function main(): Promise<void> {
     markDirty: () => undefined,
     goto: () => undefined,
   };
+  const startedModes: string[] = [];
+  const continuedModes: string[] = [];
+  let dailyCalls = 0;
   const homePayload = {
     bank: smokeBank,
-    onStartNew: () => undefined,
-    onContinue: () => undefined,
-    onDaily: () => undefined,
+    onStartNew: (mode: string) => void startedModes.push(mode),
+    onContinue: (mode: string) => void continuedModes.push(mode),
+    onDaily: () => void dailyCalls++,
     onUnlockTheme: async () => true,
   };
   const home = new HomeScene(homeCtx);
@@ -589,6 +844,22 @@ async function main(): Promise<void> {
     lockedHomeText.includes('完成入门教学后解锁') && lockedHomeText.includes('继续教学'),
     `实际文本=${lockedHomeText}`
   );
+  clearBoard('ENTRY');
+  home.debugTapDaily();
+  check(
+    '锁定每日挑战时点击继续教学会进入入门',
+    startedModes.includes('ENTRY') &&
+      !continuedModes.includes('ENTRY') &&
+      dailyCalls === 0,
+    `start=${startedModes.join(',')} continue=${continuedModes.join(',')} daily=${dailyCalls}`
+  );
+  home.debugTapTab('EASY');
+  check('新用户可以直接进入简单档', home.debugActiveTab() === 'EASY', `实际 ${home.debugActiveTab()}`);
+  home.debugTapTab('MEDIUM');
+  check('新用户可以直接进入中等档', home.debugActiveTab() === 'MEDIUM', `实际 ${home.debugActiveTab()}`);
+  home.debugTapTab('HARD');
+  check('新用户可以直接进入困难档', home.debugActiveTab() === 'HARD', `实际 ${home.debugActiveTab()}`);
+  home.debugTapTab('ENTRY');
   const doneProfile = defaultProfile();
   for (const lv of buildEntryPlan(smokeBank).tutorial) {
     markCleared(doneProfile, lv.id, 'ENTRY', smokeBank.intro.length);
