@@ -137,13 +137,10 @@ check('第一题是 4×4', first?.size === 4, `实际 ${first?.size}`);
 check('第一题属于教学线', first ? tutorialIds.has(first.id) : false);
 
 console.log('\n[3] 4×4 完成后进入 6×6');
-const beforeAny = getEntryProgress(bank, defaultProfile());
-check('新用户简单档未解锁', !beforeAny.easyUnlocked);
 clearLevels(profile, plan.tutorial4);
 const after4 = getEntryProgress(bank, profile);
 check('4×4 教学已全部完成', after4.stage === '6x6', `实际 ${after4.stage}`);
 check('下一题是 6×6', after4.nextTutorial?.size === 6, `实际 ${after4.nextTutorial?.size}`);
-check('4×4 完成后简单档解锁', after4.easyUnlocked);
 check('教学线尚未完成', !after4.tutorialDone);
 check(
   `教学进度 ${ENTRY_TUTORIAL_4X4_COUNT}/${ENTRY_TUTORIAL_TOTAL}`,
@@ -160,7 +157,6 @@ check(
   afterTutorial.tutorialCleared === ENTRY_TUTORIAL_TOTAL,
   `实际 ${afterTutorial.tutorialCleared}`
 );
-check('教学完成后简单档仍解锁', afterTutorial.easyUnlocked);
 check('下一题进入练习阶段', afterTutorial.stage === 'practice', `实际 ${afterTutorial.stage}`);
 
 const practice = pickEntryLevel(bank, profile, () => 0);

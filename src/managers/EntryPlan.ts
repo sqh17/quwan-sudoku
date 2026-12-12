@@ -60,8 +60,6 @@ export interface EntryProgress {
   practiceTotal: number;
   practiceCleared: number;
   nextTutorial: Level | null;
-  /** 4×4 教学完成 → 大厅「简单」档解锁 */
-  easyUnlocked: boolean;
 }
 
 function levelIndex(level: Level): number {
@@ -172,8 +170,6 @@ export function getEntryProgress(bank: LevelBank, profile: UserProfile): EntryPr
     (level) => !isCleared(profile, level.id, 'ENTRY')
   ) ?? null;
 
-  const easyUnlocked = clearedCount(plan.tutorial4, profile) >= plan.tutorial4.length;
-
   let stage: EntryProgress['stage'] = 'practice';
   let stageLabel = '自由练习';
   let stageLevels = plan.practice;
@@ -195,7 +191,6 @@ export function getEntryProgress(bank: LevelBank, profile: UserProfile): EntryPr
     practiceTotal: plan.practice.length,
     practiceCleared: clearedCount(plan.practice, profile),
     nextTutorial,
-    easyUnlocked,
   };
 }
 

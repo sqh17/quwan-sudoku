@@ -1,20 +1,18 @@
 /**
  * 主大厅 —— 对齐规格书 §3.1
  *
- * 布局（规格书只给了「难度 Tab + 每日挑战卡 + 底部双入口」，具体尺寸按 §2 Token 展开）：
+ * 布局按「今日状态 → 难度选择 → 每日主任务 → 续玩/教学路线」展开：
  *
  *   ┌─────────────────────────────┐
  *   │  趣玩数独           ⚙  🏆   │  ← 顶部栏
- *   │                             │
+ *   │  连续天数 · 通关数 · 今日   │  ← 今日状态
  *   │   [入门][简单][中等][困难]   │  ← 难度 Tab
- *   │                             │
  *   │  ┌───────────────────────┐  │
- *   │  │  每日挑战  12月6日     │  │  ← 每日挑战卡
- *   │  │  今日 · 中等            │  │
+ *   │  │  每日挑战    今日任务  │  │  ← 主任务
+ *   │  │  中等         去挑战 →  │  │
  *   │  └───────────────────────┘  │
- *   │                             │
- *   │  继续游戏（简单 03:24）      │  ← 继续卡（有存档才显示）
- *   │                             │
+ *   │  继续游戏（EASY_001 03:24） │  ← 有存档才显示
+ *   │  入门路线 ● ● ○ ○ ○ ○       │  ← 教学未完成才显示
  *   │  ┌───────────────────────┐  │
  *   │  │      开始新局          │  │  ← 主按钮
  *   │  └───────────────────────┘  │
@@ -26,10 +24,9 @@ import type { LevelBank } from '../managers/LevelBank';
 import { levelsOf } from '../managers/LevelBank';
 import type { Difficulty, UserProfile } from '../managers/Storage';
 import { countCleared, loadBoard, loadDailyRecords, loadProfile, saveProfile } from '../managers/Storage';
-import { getEntryProgress, ENTRY_TUTORIAL_4X4_COUNT } from '../managers/EntryPlan';
+import { getEntryProgress } from '../managers/EntryPlan';
 import { getDailyLevel, currentStreak } from '../core/DailyMapper';
-import { toast } from '../utils/platform';
-import { clear, drawText, fillCircle, fillRoundRect, measureText } from '../ui/draw';
+import { clear, drawText, fillCircle, fillRoundRect, line, measureText } from '../ui/draw';
 import { drawButton, drawCard, onColor, withAlpha } from '../ui/components';
 import { drawIcon } from '../ui/icons';
 import { SettingsModal, type SettingsAction } from '../ui/SettingsModal';
@@ -48,7 +45,7 @@ export interface HomePayload {
 }
 
 interface HitArea {
-  kind: 'tab' | 'daily' | 'continue' | 'start' | 'settings' | 'rank';
+  kind: 'tab' | 'daily' | 'continue' | 'route' | 'start' | 'settings' | 'rank';
   difficulty?: Difficulty;
   rect: { x: number; y: number; w: number; h: number };
 }
@@ -123,6 +120,37 @@ export class HomeScene extends Scene {
     this.hits = [];
 
     clear(ctx, screenW, screenH, theme.bg);
+    // 极淡的数独网格让纸张背景有结构，但不抢内容层级
+    for (let x = 16; x < screenW; x += 32) {
+      line(ctx, x, safeTop, x, screenH, withAlpha(theme.lineBold, 0.035), 1);
+    }
+    for (let y = safeTop + 16; y < screenH; y += 32) {
+      line(ctx, 0, y, screenW, y, withAlpha(theme.lineBold, 0.035), 1);
+    }
+
+    const today = todayStr();
+    const dailyRec = loadDailyRecords();
+    const streak = currentStreak(dailyRec, today);
+    const doneToday = dailyRec.completedDates.includes(today);
+    const todayDiff = this.bank ? getDailyLevel(this.bank, today) : null;
+    const totalCleared = this.profile?.totalCleared ?? 0;
+    const progressByDifficulty = {} as Record<Difficulty, { done: number; total: number }>;
+    for (const tab of TABS) {
+      if (tab.id === 'ENTRY') {
+        progressByDifficulty.ENTRY = entryProgress
+          ? entryProgress.tutorialDone
+            ? { done: entryProgress.practiceCleared, total: entryProgress.practiceTotal }
+            : { done: entryProgress.tutorialCleared, total: entryProgress.tutorialTotal }
+          : { done: 0, total: 0 };
+      } else {
+        progressByDifficulty[tab.id] = {
+          done: this.profile ? countCleared(this.profile, tab.id) : 0,
+          total: this.bank ? levelsOf(this.bank, tab.id).length : 0,
+        };
+      }
+    }
+    const btnH = 56;
+    const btnY = screenH - layout.safeBottom - btnH - 24;
 
     // ---- 顶部栏 ----
     const markSize = 40;
@@ -168,12 +196,43 @@ export class HomeScene extends Scene {
       });
     }
 
+    // ---- 今日状态条：一组轻量信息，而不是三张独立卡片 ----
+    const statsY = markY + markSize + (IS_DEV ? 30 : 10);
+    const statsH = 40;
+    const statsRect = { x: 24, y: statsY, w: screenW - 48, h: statsH };
+    drawCard(ctx, statsRect, theme, {
+      radius: RADIUS.md,
+      fill: withAlpha(theme.surface, theme.id === 'dark' ? 0.82 : 0.58),
+      shadow: false,
+    });
+    const headerStats = [
+      { icon: 'spark' as const, text: `连续 ${streak} 天` },
+      { icon: 'trophy' as const, text: `通关 ${totalCleared}` },
+      { icon: (doneToday ? 'check' : 'play') as 'check' | 'play', text: doneToday ? '今日完成' : '今日待挑战' },
+    ];
+    const statW = statsRect.w / headerStats.length;
+    for (let i = 0; i < headerStats.length; i++) {
+      const item = headerStats[i];
+      const x = statsRect.x + statW * i;
+      if (i > 0) {
+        line(ctx, x, statsY + 10, x, statsY + statsH - 10, withAlpha(theme.lineBold, 0.12), 1);
+      }
+      drawIcon(ctx, item.icon, x + 18, statsY + statsH / 2, 13, accent);
+      drawText(ctx, item.text, x + 31, statsY + statsH / 2, {
+        size: 11,
+        color: i === 2 && doneToday ? accent : theme.textGiven,
+        weight: i === 2 && doneToday ? 'bold' : 'normal',
+        baseline: 'middle',
+        maxWidth: statW - 37,
+      });
+    }
+
     // ---- 难度 Tab ----
-    const tabY = markY + markSize + SPACING[4];
-    const tabH = 40;
+    const tabY = statsY + statsH + SPACING[3];
+    const tabH = 42;
     const trackX = 24;
     const trackW = screenW - 48;
-    const trackH = 48;
+    const trackH = 52;
     const trackRect = { x: trackX, y: tabY, w: trackW, h: trackH };
     drawCard(ctx, trackRect, theme, {
       radius: RADIUS.lg,
@@ -189,8 +248,6 @@ export class HomeScene extends Scene {
       const x = trackX + tabPad + i * (tabW + tabGap);
       const active = t.id === this.activeTab;
       const rect = { x, y: tabY + tabPad, w: tabW, h: tabH };
-      // 4×4 教学未完成前，「简单」档显示为未解锁（但仍可点，点了给提示）
-      const locked = t.id === 'EASY' && !(entryProgress?.easyUnlocked ?? true);
       if (active) {
         ctx.save();
         ctx.shadowColor = withAlpha(accent, 0.22);
@@ -199,14 +256,22 @@ export class HomeScene extends Scene {
         fillRoundRect(ctx, rect.x, rect.y, rect.w, rect.h, RADIUS.md, accent);
         ctx.restore();
       }
-      const label = locked ? `${t.label} 🔒` : t.label;
-      drawText(ctx, label, x + tabW / 2, rect.y + rect.h / 2, {
-        size: FONT.sm,
-        color: active ? onColor(accent) : withAlpha(theme.textGiven, locked ? 0.4 : 0.62),
+      drawText(ctx, t.label, x + tabW / 2, rect.y + 15, {
+        size: 13,
+        color: active ? onColor(accent) : withAlpha(theme.textGiven, 0.62),
         weight: active ? 'bold' : 'normal',
         align: 'center',
         baseline: 'middle',
         maxWidth: tabW - 4,
+      });
+      const p = progressByDifficulty[t.id];
+      drawText(ctx, `${p.done}/${p.total}`, x + tabW / 2, rect.y + 31, {
+        size: 9,
+        color: active ? withAlpha(onColor(accent), 0.74) : withAlpha(theme.lineBold, 0.76),
+        weight: active ? 'bold' : 'normal',
+        align: 'center',
+        baseline: 'middle',
+        maxWidth: tabW - 6,
       });
       this.hits.push({
         kind: 'tab',
@@ -219,20 +284,8 @@ export class HomeScene extends Scene {
     const d = this.activeTab;
     const meta = DIFFICULTY_META[d];
     const currentEntry = d === 'ENTRY' ? entryProgress : null;
-    const total = currentEntry
-      ? currentEntry.tutorialDone
-        ? currentEntry.practiceTotal
-        : currentEntry.tutorialTotal
-      : this.bank
-        ? levelsOf(this.bank, d).length
-        : 0;
-    const done = currentEntry
-      ? currentEntry.tutorialDone
-        ? currentEntry.practiceCleared
-        : currentEntry.tutorialCleared
-      : this.profile
-        ? countCleared(this.profile, d)
-        : 0;
+    const total = progressByDifficulty[d].total;
+    const done = progressByDifficulty[d].done;
     const best = this.profile?.bestTimes[d] ?? 0;
     const metaY = tabY + trackH + 20;
 
@@ -284,21 +337,14 @@ export class HomeScene extends Scene {
       fillRoundRect(ctx, 24, progressY, (screenW - 48) * Math.min(1, done / total), 4, 2, accent);
     }
 
-    // ---- 每日挑战卡 ----
+    // ---- 每日挑战：大厅的今日主任务 ----
     const dailyY = progressY + SPACING[4];
-    const dailyH = 104;
+    const dailyH = 126;
     const dailyRect = { x: 24, y: dailyY, w: screenW - 48, h: dailyH };
     drawCard(ctx, dailyRect, theme, { radius: RADIUS.lg });
-    fillRoundRect(ctx, dailyRect.x + 1, dailyY + 16, 4, dailyH - 32, 2, accent);
+    fillRoundRect(ctx, dailyRect.x + 1, dailyY + 14, 5, dailyH - 28, 2.5, accent);
 
-    drawText(ctx, '每日挑战', dailyRect.x + 22, dailyY + 30, {
-      size: FONT.lg - 1,
-      color: theme.textGiven,
-      weight: 'bold',
-      baseline: 'middle',
-    });
-
-    const today = todayStr();
+    const dailyLocked = entryProgress ? !entryProgress.tutorialDone : false;
     const [, month, day] = today.split('-');
     const dateLabel = `${Number(month)}月${Number(day)}日`;
     const chipW = 82;
@@ -313,14 +359,27 @@ export class HomeScene extends Scene {
       baseline: 'middle',
     });
 
-    // 连续天数 + 今日状态：这是留存的核心反馈，不能只藏在分享海报里
-    const dailyRec = loadDailyRecords();
-    const streak = currentStreak(dailyRec, today);
-    const doneToday = dailyRec.completedDates.includes(today);
-    const dailyLocked = entryProgress ? !entryProgress.tutorialDone : false;
-    const todayDiff = this.bank
-      ? getDailyLevel(this.bank, today)
-      : null;
+    fillCircle(ctx, dailyRect.x + 34, dailyY + 54, 17, withAlpha(accent, 0.12));
+    drawIcon(
+      ctx,
+      doneToday ? 'check' : 'spark',
+      dailyRect.x + 34,
+      dailyY + 54,
+      17,
+      accent
+    );
+    drawText(ctx, '今日任务', dailyRect.x + 58, dailyY + 37, {
+      size: 10,
+      color: accent,
+      weight: 'bold',
+      baseline: 'middle',
+    });
+    drawText(ctx, '每日挑战', dailyRect.x + 58, dailyY + 58, {
+      size: FONT.lg,
+      color: theme.textGiven,
+      weight: 'bold',
+      baseline: 'middle',
+    });
 
     const statusText = dailyLocked
       ? '完成入门教学后解锁'
@@ -329,21 +388,22 @@ export class HomeScene extends Scene {
         : streak > 0
           ? `别断签 · 已连续 ${streak} 天`
           : '今天还没挑战';
-    drawText(ctx, statusText, dailyRect.x + 22, dailyY + 61, {
+    drawText(ctx, statusText, dailyRect.x + 22, dailyY + 82, {
       size: FONT.xs,
       color: !dailyLocked && (doneToday || streak > 0) ? accent : theme.lineBold,
       weight: !dailyLocked && (doneToday || streak > 0) ? 'bold' : 'normal',
       baseline: 'middle',
+      maxWidth: dailyRect.w - 44,
     });
 
-    // 右侧难度徽标：让玩家点之前就知道今天是什么难度
+    // 左下难度徽标 + 右下明确行动按钮，整张卡仍可点击
     if (todayDiff) {
       const diffLabel = dailyLocked ? '未解锁' : doneToday ? '已通关' : todayDiff.difficultyLabel;
-      const badgeW = Math.ceil(measureText(ctx, diffLabel, FONT.xs, 'bold')) + 20;
-      const badgeX = dailyRect.x + dailyRect.w - badgeW - 16;
-      fillRoundRect(ctx, badgeX, dailyY + 48, badgeW, 24, 999, withAlpha(theme.lineBold, 0.1));
-      drawText(ctx, diffLabel, badgeX + badgeW / 2, dailyY + 60, {
-        size: FONT.xs,
+      const badgeW = Math.ceil(measureText(ctx, diffLabel, 10, 'bold')) + 18;
+      const badgeX = dailyRect.x + 22;
+      fillRoundRect(ctx, badgeX, dailyY + 96, badgeW, 22, 999, withAlpha(theme.lineBold, 0.1));
+      drawText(ctx, diffLabel, badgeX + badgeW / 2, dailyY + 107, {
+        size: 10,
         color: theme.lineBold,
         weight: 'bold',
         align: 'center',
@@ -351,65 +411,128 @@ export class HomeScene extends Scene {
       });
     }
 
-    drawText(ctx, dailyLocked ? '继续教学' : doneToday ? '看看今日成绩' : '去挑战', dailyRect.x + 22, dailyY + 84, {
-      size: FONT.xs,
-      color: accent,
+    const dailyAction = dailyLocked ? '继续教学' : doneToday ? '查看成绩' : '去挑战';
+    const actionW = 96;
+    const actionX = dailyRect.x + dailyRect.w - actionW - 16;
+    const actionY = dailyY + 92;
+    fillRoundRect(ctx, actionX, actionY, actionW, 28, 999, accent);
+    drawText(ctx, dailyAction, actionX + 42, actionY + 14, {
+      size: 11,
+      color: onColor(accent),
       weight: 'bold',
+      align: 'center',
       baseline: 'middle',
     });
-    drawIcon(ctx, 'forward', dailyRect.x + 62, dailyY + 84, 14, accent);
+    drawIcon(ctx, 'forward', actionX + 78, actionY + 14, 13, onColor(accent));
     this.hits.push({ kind: 'daily', rect: dailyRect });
 
     // ---- 继续游戏卡（有存档才显示）----
     const saved = loadBoard(d);
     let nextY = dailyY + dailyH + SPACING[4];
     if (saved) {
-      const contH = 76;
+      const contH = 64;
       const contRect = { x: 24, y: nextY, w: screenW - 48, h: contH };
-      drawCard(ctx, contRect, theme, { radius: RADIUS.md });
-      fillCircle(ctx, contRect.x + 36, nextY + contH / 2, 18, withAlpha(accent, 0.13));
-      drawIcon(ctx, 'play', contRect.x + 37, nextY + contH / 2, 16, accent);
+      drawCard(ctx, contRect, theme, { radius: RADIUS.md, shadow: false });
+      fillCircle(ctx, contRect.x + 28, nextY + contH / 2, 15, withAlpha(accent, 0.13));
+      drawIcon(ctx, 'play', contRect.x + 29, nextY + contH / 2, 14, accent);
 
-      drawText(ctx, '继续游戏', contRect.x + 64, nextY + 27, {
-        size: FONT.md,
+      drawText(ctx, '继续游戏', contRect.x + 52, nextY + 23, {
+        size: FONT.sm,
         color: theme.textGiven,
         weight: 'bold',
         baseline: 'middle',
       });
       const showsHearts = d === 'MEDIUM' || d === 'HARD';
       const meta = `${saved.levelId}  ·  ${formatTime(saved.elapsedSeconds)}${showsHearts ? `  ·  ♥${saved.heartsLeft}` : ''}`;
-      drawText(ctx, meta, contRect.x + 64, nextY + 49, {
+      drawText(ctx, meta, contRect.x + 52, nextY + 43, {
         size: FONT.xs,
         color: theme.lineBold,
         baseline: 'middle',
+        maxWidth: contRect.w - 92,
       });
-      drawIcon(ctx, 'forward', contRect.x + contRect.w - 24, nextY + contH / 2, 16, theme.lineBold);
+      drawText(ctx, '继续', contRect.x + contRect.w - 38, nextY + contH / 2, {
+        size: 11,
+        color: accent,
+        weight: 'bold',
+        align: 'right',
+        baseline: 'middle',
+      });
+      drawIcon(ctx, 'forward', contRect.x + contRect.w - 18, nextY + contH / 2, 13, accent);
       this.hits.push({ kind: 'continue', difficulty: d, rect: contRect });
       nextY += contH + SPACING[3];
     }
 
-    // ---- 新手路线提示（教学未完成时显示，给「还要多久」的确定感）----
-    if (entryProgress && !entryProgress.tutorialDone) {
-      const hintRect = { x: 24, y: nextY, w: screenW - 48, h: 44 };
-      fillRoundRect(ctx, hintRect.x, hintRect.y, hintRect.w, hintRect.h, RADIUS.md, withAlpha(accent, 0.08));
+    // ---- 新手推荐路线（不锁难度，只给默认路径与进度）----
+    const routeH = 56;
+    if (entryProgress && !entryProgress.tutorialDone && nextY + routeH <= btnY - 4) {
+      const routeRect = { x: 24, y: nextY, w: screenW - 48, h: routeH };
+      drawCard(ctx, routeRect, theme, {
+        radius: RADIUS.md,
+        fill: withAlpha(accent, 0.07),
+        shadow: false,
+        border: false,
+      });
+      drawText(ctx, '入门路线', routeRect.x + 14, routeRect.y + 15, {
+        size: 11,
+        color: accent,
+        weight: 'bold',
+        baseline: 'middle',
+      });
       drawText(
         ctx,
-        `先完成 ${entryProgress.tutorialTotal} 关入门教学，第 ${entryProgress.tutorialCleared + 1} 关进行中`,
-        hintRect.x + 14,
-        hintRect.y + hintRect.h / 2,
+        `${entryProgress.tutorialCleared}/${entryProgress.tutorialTotal} 关`,
+        routeRect.x + routeRect.w - 14,
+        routeRect.y + 15,
         {
-          size: FONT.xs,
-          color: accent,
+          size: 10,
+          color: theme.lineBold,
+          align: 'right',
           baseline: 'middle',
-          maxWidth: hintRect.w - 28,
         }
       );
-      nextY += hintRect.h + SPACING[3];
+
+      const startX = routeRect.x + 22;
+      const endX = routeRect.x + routeRect.w - 22;
+      const nodeY = routeRect.y + 38;
+      const nodeGap = (endX - startX) / 5;
+      line(ctx, startX, nodeY, endX, nodeY, withAlpha(theme.lineBold, 0.22), 2);
+      for (let i = 0; i < 6; i++) {
+        const nodeX = startX + nodeGap * i;
+        const completed = entryProgress.tutorialCleared >= (i + 1) * 2;
+        const current = !completed && entryProgress.tutorialCleared >= i * 2;
+        if (completed) {
+          fillCircle(ctx, nodeX, nodeY, 9, accent);
+          drawIcon(ctx, 'check', nodeX, nodeY, 11, onColor(accent));
+        } else {
+          fillCircle(
+            ctx,
+            nodeX,
+            nodeY,
+            9,
+            current ? withAlpha(accent, 0.2) : withAlpha(theme.surface, 0.92)
+          );
+          if (current) {
+            ctx.strokeStyle = accent;
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(nodeX, nodeY, 9, 0, Math.PI * 2);
+            ctx.stroke();
+          } else {
+            drawText(ctx, String(i + 1), nodeX, nodeY + 0.5, {
+              size: 9,
+              color: withAlpha(theme.lineBold, 0.7),
+              weight: 'bold',
+              align: 'center',
+              baseline: 'middle',
+            });
+          }
+        }
+      }
+      this.hits.push({ kind: 'route', rect: routeRect });
+      nextY += routeH + SPACING[3];
     }
 
     // ---- 开始新局（主按钮，贴底）----
-    const btnH = 56;
-    const btnY = screenH - layout.safeBottom - btnH - 24;
     const btnRect = { x: 24, y: btnY, w: screenW - 48, h: btnH };
     const startLabel = currentEntry
       ? currentEntry.tutorialDone
@@ -458,12 +581,6 @@ export class HomeScene extends Scene {
     switch (h.kind) {
       case 'tab':
         if (h.difficulty && h.difficulty !== this.activeTab) {
-          // 简单档未解锁：引导回入门教学，而不是让玩家撞一个空列表
-          const entry = this.bank && this.profile ? getEntryProgress(this.bank, this.profile) : null;
-          if (h.difficulty === 'EASY' && entry && !entry.easyUnlocked) {
-            toast(`先完成 4×4 的 ${ENTRY_TUTORIAL_4X4_COUNT} 关教学，就能玩简单难度`);
-            break;
-          }
           this.activeTab = h.difficulty;
           this.ctx.markDirty();
         }
@@ -472,7 +589,7 @@ export class HomeScene extends Scene {
         if (this.bank && this.profile) {
           const entry = getEntryProgress(this.bank, this.profile);
           if (!entry.tutorialDone) {
-            toast(`先完成 ${entry.tutorialTotal} 关入门教学，再挑战每日题目`);
+            this.continueTutorial();
             break;
           }
         }
@@ -480,6 +597,9 @@ export class HomeScene extends Scene {
         break;
       case 'continue':
         if (h.difficulty) this.payload?.onContinue(h.difficulty);
+        break;
+      case 'route':
+        this.continueTutorial();
         break;
       case 'start':
         if (h.difficulty) this.payload?.onStartNew(h.difficulty);
@@ -535,6 +655,14 @@ export class HomeScene extends Scene {
     this.ctx.markDirty();
   }
 
+  private continueTutorial(): void {
+    if (loadBoard('ENTRY')) {
+      this.payload?.onContinue('ENTRY');
+    } else {
+      this.payload?.onStartNew('ENTRY');
+    }
+  }
+
   private async unlockTheme(theme: ThemeId): Promise<void> {
     if (!this.payload) return;
     const unlocked = await this.payload.onUnlockTheme(theme);
@@ -560,5 +688,19 @@ export class HomeScene extends Scene {
   /** 供回归测试确认默认页签切换；不参与玩法 */
   debugActiveTab(): Difficulty {
     return this.activeTab;
+  }
+
+  /** 供回归测试触发难度页签；不参与真实触摸坐标计算 */
+  debugTapTab(difficulty: Difficulty): void {
+    const hit = this.hits.find(
+      (item) => item.kind === 'tab' && item.difficulty === difficulty
+    );
+    if (hit) this.handle(hit);
+  }
+
+  /** 供回归测试触发每日挑战卡；教学未完成时应进入入门教学 */
+  debugTapDaily(): void {
+    const hit = this.hits.find((item) => item.kind === 'daily');
+    if (hit) this.handle(hit);
   }
 }
