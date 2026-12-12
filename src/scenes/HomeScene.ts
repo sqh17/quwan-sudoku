@@ -52,7 +52,7 @@ interface HitArea {
 }
 
 const TABS: Array<{ id: Difficulty; label: string }> = [
-  { id: 'ENTRY', label: '入门' },
+  { id: 'ENTRY', label: '入门教学' },
   { id: 'EASY', label: '简单' },
   { id: 'MEDIUM', label: '中等' },
   { id: 'HARD', label: '困难' },
@@ -71,7 +71,8 @@ const DIFFICULTY_META: Record<
 export class HomeScene extends Scene {
   private bank: LevelBank | null = null;
   private profile: UserProfile | null = null;
-  private activeTab: Difficulty = 'EASY';
+  private activeTab: Difficulty = 'ENTRY';
+  private tabInitialized = false;
   private hits: HitArea[] = [];
   private payload: HomePayload | null = null;
   private settingsModal = new SettingsModal();
@@ -85,6 +86,11 @@ export class HomeScene extends Scene {
     this.payload = payload as HomePayload;
     this.bank = this.payload.bank;
     this.profile = loadProfile();
+    if (!this.tabInitialized) {
+      const entry = getEntryProgress(this.bank, this.profile);
+      this.activeTab = entry.tutorialDone ? 'EASY' : 'ENTRY';
+      this.tabInitialized = true;
+    }
     this.settingsModal.hide();
     this.rankModal.hide();
     this.ctx.markDirty();

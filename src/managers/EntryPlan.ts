@@ -64,6 +64,10 @@ export function buildEntryPlan(bank: LevelBank): EntryPlan {
   };
 }
 
+export function isTutorialLevel(bank: LevelBank, levelId: string): boolean {
+  return buildEntryPlan(bank).tutorial.some((level) => level.id === levelId);
+}
+
 function clearedCount(levels: Level[], profile: UserProfile): number {
   return levels.reduce(
     (count, level) => count + (isCleared(profile, level.id, 'ENTRY') ? 1 : 0),

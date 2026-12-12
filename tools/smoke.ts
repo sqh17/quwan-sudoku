@@ -241,12 +241,12 @@ async function main(): Promise<void> {
   check('有 fillText 调用（文字）', stats.fillText > 0, `实际 ${stats.fillText}`);
 
   const joined = stats.texts.join('|');
-  const mustHave = ['趣玩数独', '开始新局', '每日挑战'];
+  const mustHave = ['趣玩数独', '开始入门教学', '每日挑战'];
   for (const t of mustHave) {
     check(`文案「${t}」已渲染`, joined.includes(t), `实际文本=${joined}`);
   }
   // 难度标签与通关进度是 HomeScene 的核心信息，缺一不可
-  const diffLabels = ['入门', '简单', '中等', '困难'];
+  const diffLabels = ['入门教学', '简单', '中等', '困难'];
   const missing = diffLabels.filter((t) => !joined.includes(t));
   check('四个难度标签齐全', missing.length === 0, `缺少 ${missing.join(',')}`);
   check('渲染了已通关进度', /\d+\s*\/\s*\d+/.test(joined), `实际文本=${joined}`);
@@ -285,6 +285,14 @@ async function main(): Promise<void> {
     fs.readFileSync(path.join(ROOT, 'assets/levels/intro.json'), 'utf8')
   ) as { levels: Array<{ id: string; size: 4 | 6 | 9; maxLevel: number; puzzle: string; solution: string }> };
   const level = intro.levels[0];
+  const smokeBank = {
+    intro: intro.levels,
+    easy: [],
+    medium: [],
+    hard: [],
+    daily: { easy: [], medium: [], hard: [] },
+    version: '1',
+  };
   const board = new BoardModel(level, { hearts: 3 });
   const uiStats: DrawStats = { fillRect: 0, fillText: 0, fill: 0, stroke: 0, arc: 0, moveTo: 0, texts: [] };
   const uiCtx = makeCtx(uiStats);
@@ -346,6 +354,25 @@ async function main(): Promise<void> {
 
     audio.sync(settingsProfile);
     audio.play('tap');
+
+    const guideScene = new PlayScene({
+      canvas: uiCtx.canvas as unknown as Canvas,
+      ctx: uiCtx,
+      layout: uiLayout,
+      audio,
+      markDirty: () => undefined,
+      goto: () => undefined,
+    });
+    guideScene.onEnter({
+      bank: smokeBank,
+      mode: 'ENTRY',
+      level,
+      resume: false,
+      ads: new AdManager(),
+      onExit: () => undefined,
+      onNext: () => undefined,
+    });
+    guideScene.draw();
   } catch (e) {
     uiError = String(e);
   }
@@ -356,6 +383,7 @@ async function main(): Promise<void> {
   check('复活弹窗已渲染', uiText.includes('红心用完了'), `实际文本=${uiText}`);
   check('设置弹窗已渲染', uiText.includes('设置') && uiText.includes('外观主题'), `实际文本=${uiText}`);
   check('排行榜降级状态已渲染', uiText.includes('好友排行榜') && uiText.includes('排行榜暂不可用'), `实际文本=${uiText}`);
+  check('首次入门教学引导已渲染', uiText.includes('先点一个空格') && uiText.includes('开始第 1 关'), `实际文本=${uiText}`);
   check('音效播放器已复用并播放 tap', audioPlays.some((src) => src.endsWith('tap.m4a')));
   const beforeMute = audioPlays.length;
   audio.setSoundEnabled(false);
@@ -448,14 +476,6 @@ async function main(): Promise<void> {
     markDirty: () => undefined,
     goto: () => undefined,
   });
-  const smokeBank = {
-    intro: intro.levels,
-    easy: [],
-    medium: [],
-    hard: [],
-    daily: { easy: [], medium: [], hard: [] },
-    version: '1',
-  };
   resumeScene.onEnter({
     bank: smokeBank,
     mode: 'ENTRY',

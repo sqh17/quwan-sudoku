@@ -16,6 +16,7 @@ import { Scene, type SceneContext } from './Scene';
 import { BoardModel } from '../core/BoardModel';
 import type { Level, LevelBank } from '../managers/LevelBank';
 import { levelsOf } from '../managers/LevelBank';
+import { getEntryProgress, isTutorialLevel } from '../managers/EntryPlan';
 import type { BoardMode, Difficulty } from '../managers/Storage';
 import {
   clearBoard,
@@ -29,10 +30,10 @@ import {
 } from '../managers/Storage';
 import { recordDailyCompletion, currentStreak } from '../core/DailyMapper';
 import { GameTimer, formatTime } from '../utils/time';
-import { computeLayout, FONT } from '../utils/layout';
+import { computeLayout, FONT, hitTest } from '../utils/layout';
 import { getTheme } from '../ui/theme';
 import { clear, dim, drawText, fillCircle, fillRoundRect } from '../ui/draw';
-import { drawCard, withAlpha } from '../ui/components';
+import { drawButton, drawCard, withAlpha } from '../ui/components';
 import { drawIcon } from '../ui/icons';
 import { drawBoard, drawHud, drawKeypad, drawToolbar } from '../ui/BoardRenderer';
 import type { KeyHit, ToolHit } from '../ui/BoardRenderer';
@@ -76,6 +77,9 @@ export class PlayScene extends Scene {
   private selected = -1;
   private noteMode = false;
   private subState: SubState = 'PLAY';
+  private tutorialLevel = false;
+  private showTutorialGuide = false;
+  private tutorialButtonRect = { x: 0, y: 0, w: 0, h: 0 };
 
   private winModal = new WinModal();
   private reviveModal = new ReviveModal();
@@ -110,7 +114,12 @@ export class PlayScene extends Scene {
   onEnter(payload?: unknown): void {
     const p = payload as PlayPayload;
     this.payload = p;
-    this.ctx.audio.sync(loadProfile());
+    const profile = loadProfile();
+    this.ctx.audio.sync(profile);
+    const entryProgress = getEntryProgress(p.bank, profile);
+    this.tutorialLevel = p.mode === 'ENTRY' && isTutorialLevel(p.bank, p.level.id);
+    this.showTutorialGuide =
+      this.tutorialLevel && !p.resume && entryProgress.tutorialCleared === 0;
 
     const hearts = p.mode === 'MEDIUM' || p.mode === 'HARD' ? 3 : 0;
     this.board = new BoardModel(p.level, { hearts });
@@ -249,6 +258,11 @@ export class PlayScene extends Scene {
     // ---- 提示文案条 ----
     if (this.hintStep) this.drawHintBar(ctx, layout, theme, this.hintStep);
 
+    // ---- 入门操作引导（仅首次教学局）----
+    if (this.showTutorialGuide && this.subState === 'PLAY') {
+      this.drawTutorialGuide(ctx, layout, theme);
+    }
+
     // ---- 弹窗 ----
     if (this.subState === 'WIN') this.winModal.draw(ctx, layout, theme);
     if (this.subState === 'REVIVE') this.reviveModal.draw(ctx, layout, theme);
@@ -258,7 +272,7 @@ export class PlayScene extends Scene {
   private difficultyLabel(p: PlayPayload): string {
     switch (p.mode) {
       case 'ENTRY':
-        return `入门 ${p.level.size}×${p.level.size}`;
+        return `入门教学 ${p.level.size}×${p.level.size}`;
       case 'EASY':
         return '简单';
       case 'MEDIUM':
@@ -273,6 +287,9 @@ export class PlayScene extends Scene {
   }
 
   private hudSubtitle(p: PlayPayload): string | undefined {
+    if (p.mode === 'ENTRY' && this.tutorialLevel) {
+      return p.level.size === 4 ? '教学关 · 先找唯一空位' : '教学关 · 用排除法找位置';
+    }
     if (p.mode === 'DAILY' && p.dateStr) return p.dateStr;
     if (p.mode === 'CHALLENGE' && p.opponentSeconds !== undefined) {
       return `对手用时 ${formatTime(p.opponentSeconds)}`;
@@ -352,6 +369,61 @@ export class PlayScene extends Scene {
     });
   }
 
+  private drawTutorialGuide(
+    ctx: CanvasRenderingContext2D,
+    layout: ReturnType<typeof computeLayout>,
+    theme: ReturnType<typeof getTheme>
+  ): void {
+    dim(ctx, layout.screenW, layout.screenH, 0.58);
+    const cardW = Math.min(layout.screenW - 64, 320);
+    const cardH = 310;
+    const cardX = (layout.screenW - cardW) / 2;
+    const cardY = (layout.screenH - cardH) / 2;
+    const cx = layout.screenW / 2;
+
+    drawCard(ctx, { x: cardX, y: cardY, w: cardW, h: cardH }, theme, { radius: 16 });
+    fillCircle(ctx, cx, cardY + 42, 24, withAlpha(theme.textUser, 0.14));
+    drawIcon(ctx, 'grid', cx, cardY + 42, 22, theme.textUser);
+    drawText(ctx, '入门教学', cx, cardY + 82, {
+      size: FONT.lg,
+      color: theme.textGiven,
+      weight: 'bold',
+      align: 'center',
+      baseline: 'middle',
+    });
+    drawText(ctx, '1  先点一个空格', cardX + 26, cardY + 122, {
+      size: FONT.sm,
+      color: theme.textGiven,
+      baseline: 'middle',
+    });
+    drawText(ctx, '2  再点数字键填入', cardX + 26, cardY + 154, {
+      size: FONT.sm,
+      color: theme.textGiven,
+      baseline: 'middle',
+    });
+    drawText(ctx, '3  填错会自动清空', cardX + 26, cardY + 186, {
+      size: FONT.sm,
+      color: theme.textGiven,
+      baseline: 'middle',
+    });
+    drawText(ctx, '填错不会写入棋盘，可以放心练习', cardX + 26, cardY + 216, {
+      size: FONT.xs,
+      color: theme.lineBold,
+      baseline: 'middle',
+    });
+
+    this.tutorialButtonRect = {
+      x: cardX + 20,
+      y: cardY + cardH - 68,
+      w: cardW - 40,
+      h: 48,
+    };
+    drawButton(ctx, this.tutorialButtonRect, '开始第 1 关', theme, {
+      variant: 'primary',
+      radius: 10,
+    });
+  }
+
   private drawPauseOverlay(
     ctx: CanvasRenderingContext2D,
     layout: ReturnType<typeof computeLayout>,
@@ -391,6 +463,14 @@ export class PlayScene extends Scene {
   onTouchStart(x: number, y: number): boolean {
     const board = this.board;
     if (!board) return false;
+
+    if (this.showTutorialGuide) {
+      if (hitTest(x, y, this.tutorialButtonRect)) {
+        this.showTutorialGuide = false;
+        this.ctx.markDirty();
+      }
+      return true;
+    }
 
     // ---- 弹窗优先 ----
     if (this.subState === 'WIN') {
@@ -634,6 +714,7 @@ export class PlayScene extends Scene {
     const isDaily = p.mode === 'DAILY';
     const isChallenge = p.mode === 'CHALLENGE';
     const diffKey = (isDaily || isChallenge ? null : (p.mode as Difficulty)) ?? null;
+    const entryBefore = p.mode === 'ENTRY' ? getEntryProgress(p.bank, profile) : null;
 
     let isFirstClear = false;
     let prevBest = 0;
@@ -669,6 +750,13 @@ export class PlayScene extends Scene {
     }
 
     saveProfile(profile);
+
+    if (entryBefore && !entryBefore.tutorialDone) {
+      const entryAfter = getEntryProgress(p.bank, profile);
+      if (entryAfter.tutorialDone) {
+        setTimeout(() => toast('入门教学完成，已解锁自由练习'), 800);
+      }
+    }
 
     // 6. 上报开放数据域（MVP 阶段先留桩，§11）
     this.reportScore(profile.totalCleared, isDaily ? elapsed : 0, p.dateStr);
