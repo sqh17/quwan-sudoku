@@ -139,34 +139,77 @@ export function defaultAdState(dateStr: string): AdState {
 // ---------------------------------------------------------------------------
 // 底层读写
 // ---------------------------------------------------------------------------
+const memoryStore = new Map<string, unknown>();
+const warnedReadFailures = new Set<string>();
+const warnedWriteFailures = new Set<string>();
+
+function errorText(error: unknown): string {
+  return String((error as { errMsg?: string })?.errMsg ?? error).toLowerCase();
+}
+
+function isQuotaError(error: unknown): boolean {
+  return /exceed|quota|limit|full|size/.test(errorText(error));
+}
+
 function rawGet<T>(key: string): T | null {
-  if (!HAS_WX) return null;
+  if (!HAS_WX) return (memoryStore.get(key) as T | undefined) ?? null;
   try {
     const v = wx.getStorageSync(key);
-    if (v === '' || v === undefined || v === null) return null;
+    if (v === '' || v === undefined || v === null) {
+      return (memoryStore.get(key) as T | undefined) ?? null;
+    }
+    warnedReadFailures.delete(key);
+    memoryStore.set(key, v);
     return v as T;
   } catch (e) {
-    log.warn('读取存储失败', key, e);
-    return null;
+    if (!warnedReadFailures.has(key)) {
+      warnedReadFailures.add(key);
+      log.warn('读取存储失败，使用内存缓存', key, e);
+    }
+    return (memoryStore.get(key) as T | undefined) ?? null;
   }
 }
 
-/** 写入；失败时清理最旧棋盘存档重试一次（§13 #1） */
+/** 写入；仅容量不足时清理最旧棋盘存档后重试一次（§13 #1） */
 function rawSet(key: string, value: unknown): boolean {
+  memoryStore.set(key, value);
   if (!HAS_WX) return false;
   try {
     wx.setStorageSync(key, value);
+    warnedWriteFailures.delete(key);
     return true;
   } catch (e) {
-    log.warn('写入存储失败，尝试清理旧存档后重试', key, e);
+    if (!isQuotaError(e)) {
+      if (!warnedWriteFailures.has(key)) {
+        warnedWriteFailures.add(key);
+        log.warn('本地存储暂不可用，本次会话使用内存缓存', key, e);
+      }
+      return false;
+    }
+
+    log.warn('本地存储空间不足，尝试清理旧存档后重试', key, e);
     pruneOldestBoardSave();
     try {
       wx.setStorageSync(key, value);
+      warnedWriteFailures.delete(key);
       return true;
     } catch (e2) {
-      log.error('写入存储二次失败，静默丢弃', key, e2);
+      if (!warnedWriteFailures.has(key)) {
+        warnedWriteFailures.add(key);
+        log.warn('存储清理后仍写入失败，本次会话使用内存缓存', key, e2);
+      }
       return false;
     }
+  }
+}
+
+function rawRemove(key: string): void {
+  memoryStore.delete(key);
+  if (!HAS_WX) return;
+  try {
+    wx.removeStorageSync(key);
+  } catch {
+    /* 静默 */
   }
 }
 
@@ -190,12 +233,8 @@ function pruneOldestBoardSave(): void {
     }
   }
   if (oldestKey) {
-    try {
-      wx.removeStorageSync(oldestKey);
-      log.info('已清理最旧存档', oldestKey);
-    } catch {
-      /* 静默 */
-    }
+    rawRemove(oldestKey);
+    log.info('已清理最旧存档', oldestKey);
   }
 }
 
@@ -252,12 +291,7 @@ export function saveBoard(snap: SavedBoardSnapshot): boolean {
 }
 
 export function clearBoard(mode: BoardMode): void {
-  if (!HAS_WX) return;
-  try {
-    wx.removeStorageSync(SAVE_KEY_BY_MODE[mode]);
-  } catch {
-    /* 静默 */
-  }
+  rawRemove(SAVE_KEY_BY_MODE[mode]);
 }
 
 // ---------------------------------------------------------------------------

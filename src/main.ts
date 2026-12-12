@@ -24,10 +24,8 @@ import {
   countCleared,
   loadBoard,
   loadProfile,
-  defaultProfile,
   saveBoard,
   saveProfile,
-  storageHasNoProfile,
 } from './managers/Storage';
 import { getDailyLevel } from './core/DailyMapper';
 import { AdManager, toastAdFailed } from './managers/AdManager';
@@ -88,14 +86,8 @@ class Game {
   // 启动
   // -------------------------------------------------------------------------
   start(): void {
-    // 首次启动：确保 profile 已初始化并落盘（§4.4）
-    // ⚠️ 这里必须判断「存储里根本没有这个 key」，不能判断 `!p.schemaVersion`：
-    //    loadProfile() 在存储为空时会返回 defaultProfile()，
-    //    而 defaultProfile().schemaVersion 是有值的（= CURRENT_SCHEMA_VERSION），
-    //    所以 `!p.schemaVersion` 永远为 false，档案永远不会被写入。
-    if (storageHasNoProfile()) {
-      saveProfile(defaultProfile());
-    }
+    // 首启不主动写存储：部分真机在 AppService 刚启动时 storage SDK 尚未就绪。
+    // 默认档案先保存在内存，等首次设置或通关时再持久化。
     this.audio.sync(loadProfile());
 
     this.ads.init();
