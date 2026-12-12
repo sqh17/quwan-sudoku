@@ -10,6 +10,7 @@
  *   node tools/build.mjs           # 生产构建（压缩）
  *   node tools/build.mjs --watch   # 开发监听
  *   node tools/build.mjs --dev     # 开发构建（不压缩，带 sourcemap）
+ *   node tools/build.mjs --device  # 真机调试构建（保留 __DEV__，无 sourcemap）
  */
 
 import * as esbuild from 'esbuild';
@@ -23,6 +24,7 @@ const DIST = path.join(ROOT, 'dist');
 const args = process.argv.slice(2);
 const watch = args.includes('--watch');
 const dev = args.includes('--dev') || watch;
+const devFeatures = dev || args.includes('--device');
 
 /** 包体预算（未压缩字节）。超限直接构建失败，避免上线前才发现。 */
 const BUDGET = {
@@ -243,7 +245,7 @@ const options = {
   logLevel: 'info',
   plugins: [runtimeGuardPlugin],
   define: {
-    __DEV__: dev ? 'true' : 'false',
+    __DEV__: devFeatures ? 'true' : 'false',
   },
   // 小游戏没有 Node 内置模块，禁止意外引入
   external: [],

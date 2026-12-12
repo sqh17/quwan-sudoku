@@ -4,8 +4,8 @@
   "projectname": "quwan-sudoku",
   "setting": {
     "urlCheck": false,
-    "es6": false,
-    "enhance": false,
+    "es6": true,
+    "enhance": true,
     "postcss": false,
     "minified": false,
     "newFeature": true,

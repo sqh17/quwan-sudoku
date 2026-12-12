@@ -16,6 +16,7 @@
     "typecheck": "tsc --noEmit",
     "build": "node tools/build.mjs",
     "build:dev": "node tools/build.mjs --dev",
+    "build:device": "node tools/build.mjs --device",
     "watch": "node tools/build.mjs --watch",
     "perf": "tsx tools/dev/perf.ts"
   },
