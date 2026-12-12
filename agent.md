@@ -79,6 +79,7 @@ npm run perf             # 性能测试
 # 构建
 npm run build            # 生产构建 → dist/
 npm run build:dev        # 本地调试构建（内联 sourcemap，允许 1.2MB）
+npm run build:device     # 真机调试构建（__DEV__=true，无 sourcemap）
 npm run watch            # 监听重建
 
 # Python 侧：造题与题库校验
@@ -323,6 +324,12 @@ devEntry=6x6&devSave=completed  构造一份已完成的 6×6 存档
 - **问题**: 入门首次通关后点击“分享”没有反应；开发者工具中尤其明显。
 - **原因**: 开发者工具不会真正拉起小游戏分享面板；同时海报生成期间首次点击会被拦截，弹窗又被提前关闭。
 - **解决**: 分享操作不再提前关闭结算弹窗；开发者工具显示明确提示；真机上即使海报尚未生成也立即拉起分享，避免第一次点击被吞。海报导出增加 1.5 秒超时，超时后降级为无图分享。
+
+#### 36. 真机调试包触发 JSCore 保留目录错误 (2026-12-12) —— 已修复
+
+- **问题**: 真机调试报 `以 "__" 开头和结尾的目录为保留目录：/__debug__/__jscore-debug__/openDataContext/index.js.png`。
+- **原因**: 当时 `dist/game.js` 是 `build:dev` 产物，含内联 Source Map，体积约 701KB；开发者工具处理 JSCore 调试文件时把调试产物生成到保留目录。
+- **解决**: 新增 `npm run build:device`，保留 `__DEV__=true`、`devEntry` 和 DEV 标识，但关闭 Source Map 并压缩，产物约 90KB。真机调试使用该构建；生产发布仍使用 `npm run build`。
 
 ## 架构决策记录
 
