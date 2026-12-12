@@ -39,6 +39,7 @@ import type { KeyHit, ToolHit } from '../ui/BoardRenderer';
 import { WinModal, type WinAction, type WinInfo } from '../ui/WinModal';
 import { ReviveModal, type ReviveAction } from '../ui/ReviveModal';
 import { AdManager, toastAdFailed } from '../managers/AdManager';
+import { ShareManager, type SharePayload } from '../managers/ShareManager';
 import { toast, log, getScreenInfo } from '../utils/platform';
 import { solveStep } from '../core/solver/humanSolver';
 import { setExplainer } from '../core/solver/techniques';
@@ -78,6 +79,9 @@ export class PlayScene extends Scene {
 
   private winModal = new WinModal();
   private reviveModal = new ReviveModal();
+  private shareManager = new ShareManager();
+  private sharePosterPath: string | null = null;
+  private sharePosterState: 'idle' | 'loading' | 'ready' | 'failed' = 'idle';
   private winInfo: WinInfo | null = null;
   private winAt = 0;
 
@@ -114,6 +118,8 @@ export class PlayScene extends Scene {
     this.noteMode = false;
     this.subState = 'PLAY';
     this.winInfo = null;
+    this.sharePosterPath = null;
+    this.sharePosterState = 'idle';
     this.hintStep = null;
     this.hintUntil = 0;
 
@@ -687,6 +693,7 @@ export class PlayScene extends Scene {
     };
     this.winAt = Date.now();
     this.subState = 'WIN';
+    void this.prepareSharePoster();
     this.ctx.markDirty();
   }
 
@@ -739,7 +746,7 @@ export class PlayScene extends Scene {
         p.onExit('home');
         break;
       case 'share':
-        // MVP 阶段不实现分享海报（§10.1 后续版本）
+        this.shareCurrent();
         break;
     }
   }
@@ -773,6 +780,56 @@ export class PlayScene extends Scene {
       }
       this.ctx.markDirty();
     });
+  }
+
+  private async prepareSharePoster(): Promise<void> {
+    const info = this.buildShareInfo();
+    if (!info) {
+      this.sharePosterState = 'failed';
+      return;
+    }
+    this.sharePosterState = 'loading';
+    this.sharePosterPath = await this.shareManager.createPoster(info);
+    this.sharePosterState = this.sharePosterPath ? 'ready' : 'failed';
+  }
+
+  private shareCurrent(): void {
+    const info = this.buildShareInfo();
+    if (!info) {
+      toast('当前战绩暂不可分享');
+      return;
+    }
+    // 海报还在生成时先不分享，避免好友收到无图卡片；失败则降级为无图分享。
+    if (this.sharePosterState === 'idle' || this.sharePosterState === 'loading') {
+      if (this.sharePosterState === 'idle') void this.prepareSharePoster();
+      toast('海报生成中，再点一次分享');
+      return;
+    }
+    const shared = this.shareManager.share(
+      info,
+      this.sharePosterState === 'ready' ? (this.sharePosterPath ?? undefined) : undefined
+    );
+    if (!shared) {
+      toast('当前环境暂不支持分享');
+      return;
+    }
+    if (this.sharePosterState === 'ready') toast('已生成战绩海报');
+  }
+
+  private buildShareInfo(): SharePayload | null {
+    const payload = this.payload;
+    const info = this.winInfo;
+    if (!payload || !info) return null;
+    return {
+      mode: info.mode,
+      levelId: payload.level.id,
+      bankVersion: payload.bank.version,
+      difficultyLabel: info.difficultyLabel,
+      elapsedSeconds: info.elapsedSeconds,
+      prevBestSeconds: info.prevBestSeconds,
+      isNewBest: info.isNewBest,
+      streak: info.streak,
+    };
   }
 
   // ==========================================================================

@@ -129,6 +129,59 @@ export function levelsOf(bank: LevelBank, d: Difficulty): Level[] {
   }
 }
 
+/** 同题挑战 ID 格式（§10.2）：{DIFF}_{三位数字} */
+export const CHALLENGE_ID_RE = /^(INTRO|EASY|MEDIUM|HARD|DE|DM|DH)_\d{3}$/;
+
+/** 把挑战题 ID 的前缀映射为主线难度；每日池按同难度降级到主线。 */
+export function difficultyFromLevelId(levelId: string): Difficulty | null {
+  const prefix = levelId.split('_')[0];
+  switch (prefix) {
+    case 'INTRO':
+      return 'ENTRY';
+    case 'EASY':
+    case 'DE':
+      return 'EASY';
+    case 'MEDIUM':
+    case 'DM':
+      return 'MEDIUM';
+    case 'HARD':
+    case 'DH':
+      return 'HARD';
+    default:
+      return null;
+  }
+}
+
+export type ChallengeResolution =
+  | { kind: 'accept'; level: Level; opponentSeconds: number }
+  | { kind: 'fallback'; difficulty: Difficulty }
+  | { kind: 'ignore' };
+
+/**
+ * 解析同题挑战启动参数（§10.2）。
+ * - 格式非法 / 用时非法：忽略，正常进大厅
+ * - 题库版本不一致 / 题目不存在：降级为同难度普通模式
+ * - 否则：进入挑战模式
+ */
+export function resolveChallenge(
+  bank: LevelBank,
+  ch: string,
+  t?: string,
+  bv?: string
+): ChallengeResolution {
+  if (!CHALLENGE_ID_RE.test(ch)) return { kind: 'ignore' };
+  const difficulty = difficultyFromLevelId(ch);
+  if (!difficulty) return { kind: 'ignore' };
+
+  const seconds = t && /^[1-9]\d*$/.test(t) ? Number(t) : 0;
+  if (!Number.isSafeInteger(seconds) || seconds <= 0) return { kind: 'ignore' };
+
+  if (!bv || bv !== bank.version) return { kind: 'fallback', difficulty };
+  const level = findLevel(bank, ch);
+  if (!level) return { kind: 'fallback', difficulty };
+  return { kind: 'accept', level, opponentSeconds: seconds };
+}
+
 /** 按 levelId 查找题目；找不到返回 null（同题挑战版本不匹配时用） */
 export function findLevel(bank: LevelBank, levelId: string): Level | null {
   const prefix = levelId.split('_')[0];

@@ -130,30 +130,46 @@ export class WinModal {
     const innerW = cardW - padX * 2;
 
     if (this.info.mode === 'DAILY') {
-      // 每日：单个「返回大厅」
+      // 每日：分享 + 返回大厅
       const y = cardY + cardH - padX - btnH;
-      this.buttons.push({
-        action: 'home',
-        label: '返回大厅',
-        primary: true,
-        rect: { x: cardX + padX, y, w: innerW, h: btnH },
-      });
+      this.buttons.push(
+        {
+          action: 'share',
+          label: '分享战绩',
+          primary: false,
+          rect: { x: cardX + padX, y, w: (innerW - btnGap) / 2, h: btnH },
+        },
+        {
+          action: 'home',
+          label: '返回大厅',
+          primary: true,
+          rect: { x: cardX + padX + (innerW - btnGap) / 2 + btnGap, y, w: (innerW - btnGap) / 2, h: btnH },
+        }
+      );
     } else {
-      // 主线/挑战：并排两个
+      // 主线/挑战：下一局 + 分享 + 返回大厅
       const y = cardY + cardH - padX - btnH;
-      const halfW = (innerW - btnGap) / 2;
-      this.buttons.push({
-        action: this.info.mode === 'CHALLENGE' ? 'retry' : 'next',
-        label: this.info.mode === 'CHALLENGE' ? '再来一局' : '下一局',
-        primary: true,
-        rect: { x: cardX + padX, y, w: halfW, h: btnH },
-      });
-      this.buttons.push({
-        action: 'home',
-        label: '返回大厅',
-        primary: false,
-        rect: { x: cardX + padX + halfW + btnGap, y, w: halfW, h: btnH },
-      });
+      const buttonW = (innerW - btnGap * 2) / 3;
+      this.buttons.push(
+        {
+          action: this.info.mode === 'CHALLENGE' ? 'retry' : 'next',
+          label: this.info.mode === 'CHALLENGE' ? '再来一局' : '下一局',
+          primary: true,
+          rect: { x: cardX + padX, y, w: buttonW, h: btnH },
+        },
+        {
+          action: 'share',
+          label: '分享',
+          primary: false,
+          rect: { x: cardX + padX + buttonW + btnGap, y, w: buttonW, h: btnH },
+        },
+        {
+          action: 'home',
+          label: '大厅',
+          primary: false,
+          rect: { x: cardX + padX + (buttonW + btnGap) * 2, y, w: buttonW, h: btnH },
+        }
+      );
     }
 
     for (const b of this.buttons) {

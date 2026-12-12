@@ -16,7 +16,7 @@ import { LoadingScene } from './scenes/LoadingScene';
 import { HomeScene } from './scenes/HomeScene';
 import { PlayScene } from './scenes/PlayScene';
 import type { LevelBank } from './managers/LevelBank';
-import { levelsOf, findLevel } from './managers/LevelBank';
+import { levelsOf, findLevel, resolveChallenge } from './managers/LevelBank';
 import { pickEntryLevel } from './managers/EntryPlan';
 import type { BoardMode, Difficulty } from './managers/Storage';
 import {
@@ -278,29 +278,26 @@ class Game {
     });
   }
 
-  /** 同题挑战（§10.2） */
+  /** 同题挑战（§10.2）：解析 → 接受 / 同难度降级 / 忽略 */
   private tryStartChallenge(ch: string, t?: string, bv?: string): boolean {
     if (!this.bank) return false;
-    const level = findLevel(this.bank, ch);
-    if (!level) {
-      toast('题库已更新，已为你打开新题');
-      return false;
-    }
-    if (bv && bv !== this.bank.version) {
+    const plan = resolveChallenge(this.bank, ch, t, bv);
+    if (plan.kind === 'ignore') return false;
+
+    if (plan.kind === 'fallback') {
       toast('题库已更新，已为你打开同难度新题');
-      return false;
+      this.startNew(plan.difficulty);
+      return true;
     }
-    const opponentSeconds = t ? parseInt(t, 10) : 0;
-    if (!Number.isFinite(opponentSeconds) || opponentSeconds <= 0) return false;
 
     const snap = loadBoard('CHALLENGE');
-    const canResume = !!snap && snap.levelId === level.id;
+    const canResume = !!snap && snap.levelId === plan.level.id;
 
     this.enterPlay({
       mode: 'CHALLENGE',
-      level,
+      level: plan.level,
       resume: canResume,
-      opponentSeconds,
+      opponentSeconds: plan.opponentSeconds,
     });
     return true;
   }

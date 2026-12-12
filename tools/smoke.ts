@@ -100,11 +100,13 @@ function installWxMock(): {
   rafQueue: Array<() => void>;
   storage: Map<string, string>;
   audioPlays: string[];
+  shareMessages: Array<{ title: string; imageUrl?: string; query?: string }>;
 } {
   const stats: DrawStats = { fillRect: 0, fillText: 0, fill: 0, stroke: 0, arc: 0, moveTo: 0, texts: [] };
   const rafQueue: Array<() => void> = [];
   const storage = new Map<string, string>();
   const audioPlays: string[] = [];
+  const shareMessages: Array<{ title: string; imageUrl?: string; query?: string }> = [];
 
   const canvas = {
     width: 750,
@@ -133,6 +135,7 @@ function installWxMock(): {
 
     // ---- Canvas ----
     createCanvas: () => canvas,
+    createOffscreenCanvas: () => canvas,
     createInnerAudioContext: () => {
       const audio = {
         src: '',
@@ -148,6 +151,12 @@ function installWxMock(): {
         onError: () => undefined,
       };
       return audio;
+    },
+    canvasToTempFilePath: (opts: { success: (res: { tempFilePath: string }) => void }) => {
+      opts.success({ tempFilePath: '/tmp/sudoku-poster.png' });
+    },
+    shareAppMessage: (opts: { title: string; imageUrl?: string; query?: string }) => {
+      shareMessages.push(opts);
     },
 
     // ---- 存储 ----
@@ -195,12 +204,12 @@ function installWxMock(): {
   };
   (globalThis as Record<string, unknown>).cancelAnimationFrame = () => undefined;
 
-  return { stats, rafQueue, storage, audioPlays };
+  return { stats, rafQueue, storage, audioPlays, shareMessages };
 }
 
 // ---------------------------------------------------------------------------
 async function main(): Promise<void> {
-  const { stats, rafQueue, storage, audioPlays } = installWxMock();
+  const { stats, rafQueue, storage, audioPlays, shareMessages } = installWxMock();
 
   console.log('\n[1] 加载入口（模拟小游戏启动）');
   // 直接 import 会执行 main.ts 顶层的启动代码
@@ -256,6 +265,7 @@ async function main(): Promise<void> {
     { AdManager },
     { defaultProfile },
     { AudioHaptic },
+    { ShareManager },
   ] = await Promise.all([
     import('../src/core/BoardModel'),
     import('../src/utils/layout'),
@@ -269,6 +279,7 @@ async function main(): Promise<void> {
     import('../src/managers/AdManager'),
     import('../src/managers/Storage'),
     import('../src/managers/AudioHaptic'),
+    import('../src/managers/ShareManager'),
   ]);
   const intro = JSON.parse(
     fs.readFileSync(path.join(ROOT, 'assets/levels/intro.json'), 'utf8')
@@ -350,6 +361,72 @@ async function main(): Promise<void> {
   audio.setSoundEnabled(false);
   audio.play('error');
   check('音效关闭后不再播放', audioPlays.length === beforeMute);
+
+  const shareInfo = {
+    mode: 'MAIN' as const,
+    levelId: level.id,
+    bankVersion: '1',
+    difficultyLabel: '入门 4×4',
+    elapsedSeconds: 42,
+    prevBestSeconds: 50,
+    isNewBest: true,
+  };
+  const shareManager = new ShareManager();
+  const posterPath = await shareManager.createPoster(shareInfo);
+  check('战绩海报已生成', posterPath === '/tmp/sudoku-poster.png', `实际 ${posterPath}`);
+  check('分享调用成功', shareManager.share(shareInfo, posterPath ?? undefined));
+  const lastShare = shareMessages.at(-1);
+  check(
+    '分享参数包含同题挑战和用时',
+    lastShare?.query === `ch=${level.id}&t=42&bv=1`,
+    `实际 ${lastShare?.query}`
+  );
+
+  const { CHALLENGE_ID_RE, difficultyFromLevelId, resolveChallenge } = await import(
+    '../src/managers/LevelBank'
+  );
+  const challengeBank = {
+    intro: intro.levels,
+    easy: [],
+    medium: [],
+    hard: [],
+    daily: { easy: [], medium: [], hard: [] },
+    version: '1',
+  };
+  check(
+    '挑战 ID 格式校验',
+    CHALLENGE_ID_RE.test('MEDIUM_042') && !CHALLENGE_ID_RE.test('MEDIUM_42'),
+    '格式应为 {DIFF}_{三位数字}'
+  );
+  check(
+    '每日挑战 ID 映射到同难度主线',
+    difficultyFromLevelId('DE_001') === 'EASY' &&
+      difficultyFromLevelId('DM_001') === 'MEDIUM' &&
+      difficultyFromLevelId('DH_001') === 'HARD' &&
+      difficultyFromLevelId('BAD_001') === null
+  );
+  check(
+    '合法挑战参数被接受',
+    resolveChallenge(challengeBank, level.id, '42', '1').kind === 'accept',
+    `ch=${level.id}&t=42&bv=1`
+  );
+  check(
+    '题库版本不一致降级为同难度普通模式',
+    resolveChallenge(challengeBank, level.id, '42', '2').kind === 'fallback'
+  );
+  check(
+    '缺失题库版本降级为同难度普通模式',
+    resolveChallenge(challengeBank, level.id, '42').kind === 'fallback'
+  );
+  check(
+    '题目不存在降级为同难度普通模式',
+    resolveChallenge(challengeBank, 'MEDIUM_999', '42', '1').kind === 'fallback'
+  );
+  check(
+    '非法用时参数被忽略',
+    resolveChallenge(challengeBank, level.id, '0', '1').kind === 'ignore' &&
+      resolveChallenge(challengeBank, level.id, '42abc', '1').kind === 'ignore'
+  );
 
   console.log('\n[4] 已完成存档恢复');
   storage.set('SAVED_BOARD_ENTRY', {

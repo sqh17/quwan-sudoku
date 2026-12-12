@@ -136,6 +136,14 @@ declare namespace WechatMiniprogram {
     onError(cb: (res: { errMsg: string; errCode?: number }) => void): void;
   }
 
+  interface CanvasToTempFilePathOptions {
+    canvas: Canvas;
+    fileType?: 'png' | 'jpg';
+    quality?: number;
+    success?: (res: { tempFilePath: string }) => void;
+    fail?: (err: unknown) => void;
+  }
+
   interface GameApi {
     /** 创建主屏 canvas（首次调用即上屏画布） */
     createCanvas(): Canvas;
@@ -145,6 +153,10 @@ declare namespace WechatMiniprogram {
     getOpenDataContext(): OpenDataContextLike;
     /** 短音效播放器 */
     createInnerAudioContext(): GameInnerAudioContext;
+    /** Canvas 导出图片 */
+    canvasToTempFilePath(opts: CanvasToTempFilePathOptions): void;
+    /** 拉起分享卡片 */
+    shareAppMessage(opts: { title: string; imageUrl?: string; query?: string }): void;
 
     onTouchStart(cb: (res: WxTouchEvent) => void): void;
     onTouchMove(cb: (res: WxTouchEvent) => void): void;

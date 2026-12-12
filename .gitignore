@@ -31,6 +31,7 @@ desktop.ini
 .idea/
 .vscode/*
 !.vscode/settings.json
+.workbuddy-ai/
 *.swp
 
 # ---------------------------------------------------------------------------
