@@ -98,6 +98,13 @@ export interface DailyRecords {
   completedDates: string[];
   /** 已记录的最晚日期，用于防改时间往前补签 */
   maxCompletedDateStr: string;
+  /**
+   * 每日完成用时（秒），键为 YYYY-MM-DD，同日重玩取更快的。
+   *
+   * 通关时 `clearBoard('DAILY')` 会删掉存档，所以「查看成绩」回看盘面时
+   * 只能从这里拿用时；没有这个字段就只剩一个空盘可看。
+   */
+  dailyTimes: Record<string, number>;
 }
 
 /**
@@ -141,7 +148,7 @@ export function defaultProfile(): UserProfile {
 }
 
 export function defaultDailyRecords(): DailyRecords {
-  return { completedDates: [], maxCompletedDateStr: '' };
+  return { completedDates: [], maxCompletedDateStr: '', dailyTimes: {} };
 }
 
 export function defaultAdState(dateStr: string): AdState {
@@ -340,7 +347,13 @@ export function clearBoard(mode: BoardMode): void {
 // 每日记录
 // ---------------------------------------------------------------------------
 export function loadDailyRecords(): DailyRecords {
-  return rawGet<DailyRecords>(KEYS.DAILY_RECORDS) ?? defaultDailyRecords();
+  const raw = rawGet<DailyRecords>(KEYS.DAILY_RECORDS);
+  if (!raw) return defaultDailyRecords();
+  // 旧档没有 dailyTimes（该字段是后加的），补齐以免调用方到处判空
+  if (!raw.dailyTimes || typeof raw.dailyTimes !== 'object') {
+    return { ...raw, dailyTimes: {} };
+  }
+  return raw;
 }
 
 export function saveDailyRecords(r: DailyRecords): boolean {

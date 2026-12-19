@@ -125,17 +125,33 @@ export function canRecordDaily(todayDateStr: string, rec: DailyRecords): boolean
  */
 export function recordDailyCompletion(
   todayDateStr: string,
-  rec: DailyRecords
+  rec: DailyRecords,
+  seconds = 0
 ): { ok: boolean; isNew: boolean; records: DailyRecords } {
+  // 用时单独更新：即使今天已经完成过（isNew=false），重玩刷新更快成绩也要记下来，
+  // 否则「查看成绩」永远显示第一次的用时。
+  const times = { ...(rec.dailyTimes ?? {}) };
+  if (seconds > 0) {
+    const prev = times[todayDateStr];
+    times[todayDateStr] = prev && prev > 0 ? Math.min(prev, Math.round(seconds)) : Math.round(seconds);
+  }
+
   if (!canRecordDaily(todayDateStr, rec)) {
     return { ok: false, isNew: false, records: rec };
   }
   const isNew = !rec.completedDates.includes(todayDateStr);
-  if (!isNew) return { ok: true, isNew: false, records: rec };
+  if (!isNew) return { ok: true, isNew: false, records: { ...rec, dailyTimes: times } };
 
   const completedDates = [...rec.completedDates, todayDateStr].sort();
   // 最多保留 400 条，避免无限增长
   if (completedDates.length > 400) completedDates.splice(0, completedDates.length - 400);
+
+  // 用时表跟着 completedDates 一起裁剪，否则它会无限增长
+  const kept = new Set(completedDates);
+  const prunedTimes: Record<string, number> = {};
+  for (const d of Object.keys(times)) {
+    if (kept.has(d)) prunedTimes[d] = times[d];
+  }
 
   const maxCompletedDateStr =
     todayDateStr > rec.maxCompletedDateStr ? todayDateStr : rec.maxCompletedDateStr;
@@ -143,7 +159,7 @@ export function recordDailyCompletion(
   return {
     ok: true,
     isNew: true,
-    records: { ...rec, completedDates, maxCompletedDateStr },
+    records: { ...rec, completedDates, maxCompletedDateStr, dailyTimes: prunedTimes },
   };
 }
 

@@ -5,9 +5,10 @@
  * 分层理由：规则要能被单测和回归脚本直接跑，不能绑死在 Canvas 上。
  *
  * 关键约束（违反会破坏玩法自洽性）：
- *  1. 错误数字**绝不写入盘面**（§5.3）。只在视觉层闪烁 600ms。
- *     → 由此推导出 remainingCount 永远精确、候选笔记永不被污染。
- *  2. 撤销**不退还红心**（§5.4）。填错不产生撤销记录，所以撤销只能回退合法操作。
+ *  1. 错误数字**会写入盘面并常驻标红**（§5.3 修订）。玩家必须看得见自己填错了什么，
+ *     擦除/撤销才有对象可用；否则「填错即消失」会让擦除按钮形同虚设。
+ *     → 由此 remainingCount / 候选笔记需要跳过错误格，见 isWrongCell 的调用方。
+ *  2. 撤销**不退还红心**（§5.4）。错误输入现在也进 history，撤销能退掉它，但红心不退。
  *  3. 笔记不参与通关判定（§5.5）。
  */
 
@@ -125,7 +126,10 @@ export class BoardModel {
   /** 某数字在盘面上还剩几个没填（§5.6 键盘角标） */
   remainingCount(v: number): number {
     let count = 0;
-    for (let i = 0; i < this.grid.length; i++) if (this.grid[i] === v) count++;
+    for (let i = 0; i < this.grid.length; i++) {
+      // 错误格不算「已填」：否则键盘上的剩余计数会被填错的数字吃掉
+      if (this.grid[i] === v && !this.isWrongCell(i)) count++;
+    }
     return this.n - count;
   }
 
@@ -152,6 +156,27 @@ export class BoardModel {
     return this.wrongIdx;
   }
 
+  /**
+   * 该格是否填了错误数字（非题面格、已填、且与答案不符）。
+   *
+   * 错误数字会写进盘面并常驻标红，所以这个判断要覆盖**所有**历史错误格，
+   * 而不只是刚闪的那一格——否则玩家改填别的格子后，之前的错误就看不见了。
+   */
+  isWrongCell(idx: number): boolean {
+    if (idx < 0 || idx >= this.grid.length) return false;
+    const v = this.grid[idx];
+    if (v === 0) return false;
+    if (this.isGiven(idx)) return false;
+    return v !== this.solution[idx];
+  }
+
+  /** 当前盘面上所有错误格（供渲染与提示判断） */
+  wrongCells(): number[] {
+    const out: number[] = [];
+    for (let i = 0; i < this.grid.length; i++) if (this.isWrongCell(i)) out.push(i);
+    return out;
+  }
+
   // -------------------------------------------------------------------------
   // 输入
   // -------------------------------------------------------------------------
@@ -165,7 +190,6 @@ export class BoardModel {
   input(idx: number, v: number, noteMode: boolean): InputResult {
     if (idx < 0 || idx >= this.grid.length) return { kind: 'ignored' };
     if (this.isGiven(idx)) return { kind: 'ignored' };
-    if (this.grid[idx] !== 0) return { kind: 'ignored' };
     if (v < 1 || v > this.n) return { kind: 'ignored' };
 
     // §5.3「防连点」的锁只针对**继续填错**：连点同一个错误数字会瞬间扣光红心。
@@ -174,16 +198,27 @@ export class BoardModel {
     // 所以正确性判断放在锁之前。
     const isCorrect = v === this.solution[idx];
 
-    if (!isCorrect && !noteMode && this.isLocked(idx)) return { kind: 'ignored' };
+    // 已填格默认不可覆盖，但**错误格例外**：
+    // 错误数字现在会留在盘面上，若不允许直接改填，玩家必须先擦除再输入，
+    // 白白多一步。允许覆盖既符合直觉，也让提示能修正错误格。
+    if (this.grid[idx] !== 0 && !this.isWrongCell(idx)) return { kind: 'ignored' };
 
-    if (noteMode) return this.toggleNote(idx, v);
+    // 笔记只加在空格上：已填格（含错误格）在笔记模式下不做任何事，
+    // 否则会出现「格子有数字又有候选」的错乱状态。
+    if (noteMode) {
+      if (this.grid[idx] !== 0) return { kind: 'ignored' };
+      return this.toggleNote(idx, v);
+    }
+
+    if (!isCorrect && this.isLocked(idx)) return { kind: 'ignored' };
 
     if (isCorrect) {
       this.history.push({
         type: 'place',
         r: Math.floor(idx / this.n),
         c: idx % this.n,
-        prevValue: 0,
+        // 记录真实的前值：可能覆盖的是一个错误数字，撤销要能退回去
+        prevValue: this.grid[idx],
         prevNotes: this.notesAt(idx),
       });
       this.trimHistory();
@@ -199,7 +234,25 @@ export class BoardModel {
       return { kind: 'correct', value: v, filled: this.isFull, unitsCompleted };
     }
 
-    // 错误：不写盘面，只标记闪烁
+    // 错误：写入盘面并标红。
+    //
+    // 原来这里只置 wrongIdx + 闪 600ms，数字不落盘。结果是：
+    //   · 玩家看不清自己到底填了什么，只能看到一片红闪；
+    //   · 擦除按钮没有对象可擦（格子本来就是空的）；
+    //   · 错误输入也不进 history，撤销同样退不掉。
+    // 现在按普通填数落盘并记入 history，只是额外标记为错误格，
+    // 擦除 / 撤销都能正常把它改掉。红心照扣（§5.4 撤销不退还）。
+    this.history.push({
+      type: 'place',
+      r: Math.floor(idx / this.n),
+      c: idx % this.n,
+      prevValue: this.grid[idx],
+      prevNotes: this.notesAt(idx),
+    });
+    this.trimHistory();
+
+    this.grid[idx] = v;
+    this.notes[idx] = 0;
     this.wrongIdx = idx;
     this.flashUntil = Date.now() + WRONG_FLASH_MS;
     if (this.heartsEnabled) {
@@ -247,6 +300,9 @@ export class BoardModel {
 
     this.grid[idx] = 0;
     this.notes[idx] = 0;
+    // 擦掉后错误态一并解除：否则红闪会残留在空格上，
+    // 防连点锁也会继续挡着玩家重新输入（明明已经擦干净了）。
+    if (this.wrongIdx === idx) this.wrongIdx = -1;
     return true;
   }
 
@@ -285,7 +341,8 @@ export class BoardModel {
   applyHint(step: HintStep): number {
     if (step.targetCell && step.targetValue !== undefined) {
       const idx = step.targetCell.r * this.n + step.targetCell.c;
-      if (this.grid[idx] !== 0) return -1;
+      // 错误格允许被提示覆盖：它本来就是错的，直接改对比拒绝更合理
+      if (this.grid[idx] !== 0 && !this.isWrongCell(idx)) return -1;
       this.history.push({
         type: 'hint-place',
         r: step.targetCell.r,
@@ -312,7 +369,13 @@ export class BoardModel {
   // -------------------------------------------------------------------------
   /** 导出当前盘面给求解器 */
   toSolverState(): SolverState {
-    const st = createState(this.grid);
+    // 错误格不能进求解器：盘面自相矛盾时候选集会乱，提示要么算不出来、要么给出错结论。
+    // 这里把它们当空格，提示就能继续按「假设前面都对」给出正确推导。
+    const cells = this.grid.slice();
+    for (let i = 0; i < cells.length; i++) {
+      if (cells[i] !== 0 && cells[i] !== this.solution[i]) cells[i] = 0;
+    }
+    const st = createState(cells);
     // 求解器只看盘面，不看笔记；这里保证候选集与当前盘面一致
     recomputeCandidates(st);
     return st;
@@ -383,7 +446,8 @@ export class BoardModel {
     for (const u of units) {
       let full = true;
       for (const p of u) {
-        if (this.grid[p] === 0) {
+        // 必须「填对」才算完成：错误数字同样非空，但那一行/列/宫其实没做完
+        if (this.grid[p] === 0 || this.grid[p] !== this.solution[p]) {
           full = false;
           break;
         }

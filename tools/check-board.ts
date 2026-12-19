@@ -38,7 +38,7 @@ function main(): void {
   const intro = loadLevels('intro.json');
 
   // =========================================================================
-  console.log('\n[1] 错误数字不写入盘面（§5.3 核心约束）');
+  console.log('\n[1] 错误数字写入盘面并标红（§5.3 修订）');
   {
     const lv = easy[0];
     const b = new BoardModel(lv, { hearts: 0 });
@@ -52,20 +52,31 @@ function main(): void {
       }
     }
     const wrongVal = (sol[emptyIdx] % 9) + 1; // 保证 != sol[emptyIdx]
+    // 先记下填错前的剩余数：错值本身可能就是题面里已有的数字
+    const wrongRemainBefore = b.remainingCount(wrongVal);
     const res = b.input(emptyIdx, wrongVal, false);
     check('返回 wrong', res.kind === 'wrong');
-    check('盘面仍为空', b.valueAt(emptyIdx) === 0, `实际 ${b.valueAt(emptyIdx)}`);
+    // 新契约（§5.3 修订）：错误数字写进盘面并常驻标红，
+    // 玩家必须看得见自己填了什么，擦除/撤销才有对象可用。
+    check('错误数字写入盘面', b.valueAt(emptyIdx) === wrongVal, `实际 ${b.valueAt(emptyIdx)}`);
+    check('该格被标记为错误格', b.isWrongCell(emptyIdx) === true);
     check('该格被标记闪烁', b.flashingCell() !== -1);
     check('闪烁期间锁定', b.isLocked(emptyIdx) === true);
+    check(
+      '错误格不计入剩余数',
+      b.remainingCount(wrongVal) === wrongRemainBefore,
+      `填错前 ${wrongRemainBefore}，填错后 ${b.remainingCount(wrongVal)}（错误值不该被当成已填）`
+    );
 
     // 锁定期间再点同一个数应被忽略（§5.3 防连点）
     const res2 = b.input(emptyIdx, wrongVal, false);
     check('锁定期间输入被忽略', res2.kind === 'ignored');
 
-    // 正确数字可写入
+    // 正确数字可覆盖错误值
     const res3 = b.input(emptyIdx, sol[emptyIdx], false);
     check('正确数字返回 correct', res3.kind === 'correct');
-    check('盘面已写入', b.valueAt(emptyIdx) === sol[emptyIdx]);
+    check('盘面已写入正确值', b.valueAt(emptyIdx) === sol[emptyIdx]);
+    check('覆盖后不再是错误格', b.isWrongCell(emptyIdx) === false);
   }
 
   // =========================================================================
@@ -88,8 +99,12 @@ function main(): void {
     const r1 = b.input(emptyIdx, wrongVal, false);
     check('扣 1 心后剩 2', b.hearts === 2 && r1.kind === 'wrong');
 
-    // 撤销：填错不产生历史记录，所以撤销应无可撤销
-    check('填错不产生撤销记录', b.canUndo === false, '（否则可无限试错）');
+    // 撤销：填错现在会进 history（这样玩家能退掉自己填错的数字），
+    // 但红心不退还（§5.4），所以撤销不是免费的试错手段。
+    check('填错可撤销', b.canUndo === true, '（错误数字要能被退掉）');
+    b.undo();
+    check('撤销后错误格清空', b.valueAt(emptyIdx) === 0, `实际 ${b.valueAt(emptyIdx)}`);
+    check('撤销后红心仍为 2（不退还）', b.hearts === 2, `实际 ${b.hearts}`);
 
     // 填对 → 产生记录
     b.input(emptyIdx, sol[emptyIdx], false);
@@ -179,13 +194,17 @@ function main(): void {
     }
     check('初始剩余数全部正确', ok);
 
-    // 填错不改变 remainingCount
+    // 填错不改变「正确答案」的剩余数
     const sol = lv.solution.split('').map(Number);
     let emptyIdx = -1;
     for (let i = 0; i < sol.length; i++) if (lv.puzzle[i] === '0') { emptyIdx = i; break; }
     const before = b.remainingCount(sol[emptyIdx]);
-    b.input(emptyIdx, (sol[emptyIdx] % 9) + 1, false);
-    check('填错后剩余数不变', b.remainingCount(sol[emptyIdx]) === before);
+    const wrongVal = (sol[emptyIdx] % 9) + 1;
+    const wrongBefore = b.remainingCount(wrongVal);
+    b.input(emptyIdx, wrongVal, false);
+    check('填错后正确答案剩余数不变', b.remainingCount(sol[emptyIdx]) === before);
+    // 错误格虽然写了数字，但不算「已填」，否则键盘剩余计数会被吃掉
+    check('填错不消耗错误值的剩余数', b.remainingCount(wrongVal) === wrongBefore, `实际 ${b.remainingCount(wrongVal)} vs ${wrongBefore}`);
 
     // 填对减 1
     b.input(emptyIdx, sol[emptyIdx], false);
