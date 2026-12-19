@@ -16,7 +16,7 @@
 import type { BoardModel } from '../core/BoardModel';
 import type { Theme } from '../ui/theme';
 import type { Ctx } from '../ui/draw';
-import { drawText, fillCircle, fillRect, fillRoundRect, line, strokeRoundRect } from '../ui/draw';
+import { drawText, fillRect, fillRoundRect, line, measureText, strokeRoundRect } from '../ui/draw';
 import { withAlpha } from '../ui/components';
 import { drawIcon, type IconName } from '../ui/icons';
 import { FONT, type Layout } from '../utils/layout';
@@ -129,6 +129,18 @@ export function drawBoard(
     ctx.globalAlpha = 1;
   }
 
+  // ---- 4.5 错误格常驻标红 ----
+  // 填错的数字会留在盘面上（不再自动消失），所以每一格都要标，
+  // 而不只是刚闪的那一格；否则玩家改填别处后就看不出哪里错了。
+  for (let i = 0; i < n * n; i++) {
+    if (!board.isWrongCell(i)) continue;
+    const wr = Math.floor(i / n);
+    const wc = i % n;
+    ctx.globalAlpha = 0.2;
+    fillRect(ctx, x + wc * cell, y + wr * cell, cell, cell, theme.err);
+    ctx.globalAlpha = 1;
+  }
+
   // ---- 5. 网格线 ----
   // 细线：1px，+0.5 对齐避免跨像素发虚
   for (let i = 1; i < n; i++) {
@@ -172,9 +184,10 @@ export function drawBoard(
 
       if (v !== 0) {
         const isGiven = board.isGiven(i);
+        const isWrong = board.isWrongCell(i);
         drawText(ctx, String(v), cx, cy + 1, {
           size: digitSize,
-          color: isGiven ? theme.textGiven : theme.textUser,
+          color: isGiven ? theme.textGiven : isWrong ? theme.err : theme.textUser,
           weight: isGiven ? 'bold' : 'normal',
           align: 'center',
           baseline: 'middle',
@@ -245,6 +258,35 @@ export interface HudInfo {
 export interface HudHitAreas {
   back: { x: number; y: number; w: number; h: number };
   pause: { x: number; y: number; w: number; h: number };
+  /** 红心中心 x；供版式校验确认不与计时/暂停重叠 */
+  heartCenters: number[];
+  /** 计时文字的右对齐 x */
+  timerRight: number;
+}
+
+type HudRect = { x: number; y: number; w: number; h: number };
+
+/**
+ * HUD 右侧元素排布（计时 / 红心 / 暂停）。
+ *
+ * 原先红心中心是 `screenW - 78 + i*20`（最右 screenW-38），
+ * 暂停图标中心是 `screenW - 30`，只差 8px，而图标本身宽 16~18px，
+ * 第三个红心和暂停键几乎叠成一个图形。这里从暂停键反推，逐个留出间隙。
+ */
+export function hudRightSlots(
+  screenW: number,
+  heartsEnabled: boolean
+): { pause: HudRect; heartCenters: number[]; timerRight: number } {
+  const pause = { x: screenW - 52, y: 0, w: 44, h: 44 };
+  if (!heartsEnabled) {
+    return { pause, heartCenters: [], timerRight: screenW - 60 };
+  }
+  // 红心图标宽 16，最右一颗与暂停键矩形之间留 10px
+  const rightmostHeart = pause.x - 10 - 8;
+  const heartCenters = [0, 1, 2].map((i) => rightmostHeart - (2 - i) * 20);
+  // 计时文字右对齐位置：离最左一颗红心再留 8px
+  const timerRight = heartCenters[0] - 8 - 8;
+  return { pause, heartCenters, timerRight };
 }
 
 export function drawHud(
@@ -260,35 +302,57 @@ export function drawHud(
   fillRect(ctx, 0, y, screenW, h, withAlpha(theme.surface, theme.id === 'dark' ? 0.56 : 0.46));
   line(ctx, 0, y + h - 0.5, screenW, y + h - 0.5, withAlpha(theme.lineBold, 0.12), 1);
 
-  // 返回
-  const back = { x: 8, y: y + 6, w: 44, h: 44 };
-  drawIcon(ctx, 'back', back.x + 22, cy, 22, theme.textGiven);
+  // 返回：视觉做成 40×40 圆角块，让「更大的热区」在视觉上也看得出来。
+  // 只放大热区、视觉还是一个细箭头的话，玩家不会觉得它变好点了。
+  const backBtn = { x: 6, y: cy - 20, w: 40, h: 40 };
+  fillRoundRect(
+    ctx,
+    backBtn.x,
+    backBtn.y,
+    backBtn.w,
+    backBtn.h,
+    12,
+    withAlpha(theme.btn, theme.id === 'dark' ? 0.72 : 0.6)
+  );
+  drawIcon(ctx, 'back', backBtn.x + backBtn.w / 2, cy, 20, theme.textGiven);
 
   // 难度
-  drawText(ctx, info.difficultyLabel, back.x + back.w + 4, cy, {
+  const labelX = backBtn.x + backBtn.w + 10;
+  drawText(ctx, info.difficultyLabel, labelX, cy, {
     size: FONT.md,
     color: theme.textGiven,
     weight: 'bold',
     baseline: 'middle',
   });
   if (info.subtitle) {
-    drawText(ctx, info.subtitle, back.x + back.w + 4, cy + 15, {
+    drawText(ctx, info.subtitle, labelX, cy + 15, {
       size: 11,
       color: theme.lineBold,
       baseline: 'middle',
     });
   }
 
-  // 暂停
-  const pause = { x: screenW - 52, y: y + 6, w: 44, h: 44 };
+  // 返回热区：覆盖图标 + 难度文字，并撑满整条 HUD 高度。
+  // 原来只有 44×44 的图标可点，玩家点「简单」这几个字毫无反应，
+  // 体感上会觉得返回键很小、很难点。
+  const labelW = measureText(ctx, info.difficultyLabel, FONT.md, 'bold');
+  const backHit = {
+    x: 0,
+    y,
+    w: Math.min(labelX + labelW + 12, screenW * 0.58),
+    h,
+  };
+
+  const slots = hudRightSlots(screenW, info.heartsEnabled);
+  const pause = { ...slots.pause, y: y + 6 };
   if (info.paused) {
     drawIcon(ctx, 'play', pause.x + 22, cy, 20, theme.textGiven);
   } else {
     drawIcon(ctx, 'pause', pause.x + 22, cy, 18, theme.textGiven);
   }
 
-  // 计时（居中偏右，避开红心）
-  const timerRight = info.heartsEnabled ? screenW - 100 : screenW - 60;
+  // 计时（右对齐到红心左侧，与红心/暂停都不会挤在一起）
+  const timerRight = slots.timerRight;
   drawText(ctx, info.timeText, timerRight, cy, {
     size: 20,
     color: theme.textGiven,
@@ -298,17 +362,14 @@ export function drawHud(
   });
 
   // 红心（仅 MEDIUM / HARD）
-  if (info.heartsEnabled) {
-    for (let i = 0; i < 3; i++) {
-      const hx = screenW - 78 + i * 20;
-      const alive = i < info.hearts;
-      ctx.globalAlpha = alive ? 1 : 0.25;
-      drawIcon(ctx, 'heart', hx, cy, 16, theme.err);
-      ctx.globalAlpha = 1;
-    }
-  }
+  slots.heartCenters.forEach((hx, i) => {
+    const alive = i < info.hearts;
+    ctx.globalAlpha = alive ? 1 : 0.25;
+    drawIcon(ctx, 'heart', hx, cy, 16, theme.err);
+    ctx.globalAlpha = 1;
+  });
 
-  return { back, pause };
+  return { back: backHit, pause, heartCenters: slots.heartCenters, timerRight };
 }
 
 /**
@@ -402,38 +463,46 @@ export function drawKeypad(
     if (!rect) continue;
     const remaining = board.remainingCount(v);
     const disabled = remaining <= 0;
-    hits.push({ value: v, rect, disabled });
+    // 视觉是正方形（9×9 时边长只有 36px 左右），热区竖向补到 44 满足最小点击尺寸。
+    // 横向不能扩：会与相邻键的热区重叠，点到隔壁数字。
+    const hitH = Math.max(44, rect.h);
+    hits.push({
+      value: v,
+      rect: { x: rect.x, y: rect.y + (rect.h - hitH) / 2, w: rect.w, h: hitH },
+      disabled,
+    });
 
     ctx.globalAlpha = disabled ? 0.3 : 1;
-    fillRoundRect(ctx, rect.x, rect.y, rect.w, rect.h, 9, disabled ? theme.btn : theme.surface);
+    // 圆角与字号都跟着边长走：4×4 的大键不至于显得方硬，9×9 的小键也不会糊成一团
+    const radius = Math.max(8, Math.min(13, rect.w * 0.22));
+    fillRoundRect(ctx, rect.x, rect.y, rect.w, rect.h, radius, disabled ? theme.btn : theme.surface);
     strokeRoundRect(
       ctx,
       rect.x + 0.5,
       rect.y + 0.5,
       rect.w - 1,
       rect.h - 1,
-      9,
-      withAlpha(theme.lineBold, theme.id === 'dark' ? 0.3 : 0.14),
+      radius,
+      withAlpha(theme.lineBold, theme.id === 'dark' ? 0.34 : 0.18),
       1
     );
     drawText(ctx, String(v), rect.x + rect.w / 2, rect.y + rect.h / 2 + 1, {
-      size: Math.min(24, rect.w * 0.6),
+      size: Math.min(28, rect.w * 0.58),
       color: theme.textGiven,
       weight: 'bold',
       align: 'center',
       baseline: 'middle',
     });
-    // 角标：剩余数量（§5.6）
+    // 剩余数量（§5.6）：右下角小字，不再画圆底。
+    // 圆底在 36px 的 9×9 键上会压住数字右上角（截图里 2/3、5/8 糊成一团），
+    // 改成右对齐的小字，贴着角落放，离居中的数字有足够间隙。
     if (!disabled) {
-      const badgeX = rect.x + rect.w - 8;
-      const badgeY = rect.y + 9;
-      fillCircle(ctx, badgeX, badgeY, 7, withAlpha(theme.textUser, 0.13));
-      drawText(ctx, String(remaining), badgeX, badgeY + 0.5, {
-        size: 9,
-        color: theme.textUser,
+      drawText(ctx, String(remaining), rect.x + rect.w - 4, rect.y + rect.h - 4, {
+        size: Math.max(9, Math.min(11, rect.w * 0.24)),
+        color: withAlpha(theme.textUser, 0.7),
         weight: 'bold',
-        align: 'center',
-        baseline: 'middle',
+        align: 'right',
+        baseline: 'bottom',
       });
     }
     ctx.globalAlpha = 1;

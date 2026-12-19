@@ -191,6 +191,9 @@ export class RankModal {
           type: 'render',
           width,
           height,
+          // sharedCanvas 是物理像素画布；开放数据域要按 dpr 缩放坐标系，
+          // 否则 13px 的字被 drawImage 缩回逻辑尺寸后只剩 4px
+          dpr: layout.dpr,
           tab: this.tab,
           todayDate: date,
           theme: palette,

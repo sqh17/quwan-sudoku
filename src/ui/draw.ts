@@ -100,6 +100,67 @@ export function measureText(ctx: Ctx, text: string, size: number, weight: 'norma
   return ctx.measureText(text).width;
 }
 
+/**
+ * 按宽度折行（中文按字断，英文/数字按词断）。
+ *
+ * 为什么不用 `drawText({maxWidth})`：canvas 的 `fillText(text,x,y,maxWidth)`
+ * 是**横向压缩**文字，长文案会挤成一团难以辨认。提示条这类固定宽度的
+ * 信息区必须真正折行。
+ *
+ * @param maxLines 超出时截断并加省略号
+ */
+export function wrapText(
+  ctx: Ctx,
+  text: string,
+  size: number,
+  maxWidth: number,
+  maxLines = 2,
+  weight: 'normal' | 'bold' = 'normal'
+): string[] {
+  ctx.font = `${weight} ${size}px ${FONT_FAMILY}`;
+  const widthOf = (s: string): number => ctx.measureText(s).width;
+
+  // 先把连续 ASCII 单词/数字绑成不可拆的块，中文逐字成块
+  const tokens: string[] = [];
+  let ascii = '';
+  const flushAscii = (): void => {
+    if (ascii) {
+      tokens.push(ascii);
+      ascii = '';
+    }
+  };
+  for (const ch of text) {
+    if (/[A-Za-z0-9:＋+\-]/.test(ch)) {
+      ascii += ch;
+    } else {
+      flushAscii();
+      tokens.push(ch);
+    }
+  }
+  flushAscii();
+
+  const lines: string[] = [];
+  let line = '';
+  for (const token of tokens) {
+    const next = line + token;
+    if (line && widthOf(next) > maxWidth) {
+      lines.push(line);
+      line = widthOf(token) > maxWidth ? '' : token;
+    } else {
+      line = next;
+    }
+  }
+  if (line) lines.push(line);
+
+  if (lines.length <= maxLines) return lines;
+
+  const kept = lines.slice(0, maxLines);
+  let tail = kept[maxLines - 1];
+  while (tail.length > 1 && widthOf(`${tail}…`) > maxWidth) tail = tail.slice(0, -1);
+  kept[maxLines - 1] = `${tail}…`;
+  return kept;
+}
+
 /** 清屏 */
 export function clear(ctx: Ctx, w: number, h: number, color: string): void {
   ctx.fillStyle = color;

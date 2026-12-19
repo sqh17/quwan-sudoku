@@ -60,12 +60,17 @@ function reportScore(payload) {
  * 失败时画「排行榜暂不可用」，不报错（§13 开放数据域降级）。
  */
 function renderRank(options) {
-  var width = (options && options.width) || sharedCanvas.width;
-  var height = (options && options.height) || sharedCanvas.height;
+  // 主域传来的 width/height 是物理像素（content.w * dpr）。
+  // 这里按 dpr 缩放坐标系，后面的字号/坐标全部按逻辑像素写，
+  // 主域 drawImage 缩回逻辑尺寸后字号才不会缩小 dpr 倍。
+  var dpr = (options && options.dpr) || 1;
+  var width = ((options && options.width) || sharedCanvas.width) / dpr;
+  var height = ((options && options.height) || sharedCanvas.height) / dpr;
   var theme = (options && options.theme) || DEFAULT_THEME;
   var tab = options && options.tab === 'daily' ? 'daily' : 'total';
   var todayDate = (options && options.todayDate) || '';
 
+  sharedCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
   sharedCtx.clearRect(0, 0, width, height);
 
   wx.getFriendCloudStorage({

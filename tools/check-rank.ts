@@ -25,14 +25,22 @@ const storageWrites: Array<Array<{ key: string; value: string }>> = [];
 let messageHandler: ((msg: Record<string, unknown>) => void) | null = null;
 let requestedKeys: string[] = [];
 
+let transformScale = 1;
+const fonts: string[] = [];
 const sharedCtx = {
   fillStyle: '',
   font: '',
   textAlign: 'left',
   textBaseline: 'alphabetic',
+  setTransform: (a: number) => {
+    transformScale = a;
+  },
   clearRect: () => undefined,
   fillRect: () => undefined,
-  fillText: (text: string) => void texts.push(String(text)),
+  fillText: (text: string) => {
+    texts.push(String(text));
+    fonts.push(sharedCtx.font);
+  },
   drawImage: () => undefined,
 };
 const sharedCanvas = {
@@ -117,10 +125,12 @@ check('上报每日日期', written.some((item) => item.key === 'dailyDate' && i
 
 console.log('\n[2] 累计通关榜');
 texts.length = 0;
+fonts.length = 0;
 messageHandler?.({
   type: 'render',
-  width: 300,
-  height: 400,
+  width: 900,
+  height: 1200,
+  dpr: 3,
   tab: 'total',
   todayDate: '2026-12-06',
   theme: {
@@ -140,13 +150,22 @@ check(
   totalText
 );
 check('累计榜显示 30/10/20', totalText.includes('30') && totalText.includes('10') && totalText.includes('20'));
+// 真机截图反馈：中间文字被缩到很小。根因是 sharedCanvas 用物理像素，
+// 绘制却按逻辑像素写字号，主域 drawImage 缩回时又除了一个 dpr。
+check('开放数据域按 dpr 缩放坐标系', transformScale === 3, `实际 ${transformScale}`);
+check(
+  '榜单字号保持逻辑像素（不再被 dpr 缩小）',
+  fonts.some((f) => /13px sans-serif/.test(f)) && fonts.some((f) => /bold 16px sans-serif/.test(f)),
+  fonts.join(' | ')
+);
 
 console.log('\n[3] 今日用时榜');
 texts.length = 0;
 messageHandler?.({
   type: 'render',
-  width: 300,
-  height: 400,
+  width: 900,
+  height: 1200,
+  dpr: 3,
   tab: 'daily',
   todayDate: '2026-12-06',
   theme: {

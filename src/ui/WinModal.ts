@@ -34,6 +34,13 @@ export interface WinInfo {
   opponentSeconds?: number;
   /** 是否首次通关该题（false 表示重玩） */
   isFirstClear: boolean;
+  /**
+   * 回看已完成的成绩（每日挑战）。
+   *
+   * 此时不是刚打完，标题改「已完成」，副文案也不能说「首次通关 / 个人最佳」，
+   * 否则玩家会以为自己又通了一次关。
+   */
+  review?: boolean;
 }
 
 export type WinAction = 'next' | 'home' | 'retry' | 'share';
@@ -85,7 +92,7 @@ export class WinModal {
     drawIcon(ctx, iconName, cx, cardY + 42, 23, theme.textUser);
 
     // 标题
-    drawText(ctx, '通关', cx, cardY + 82, {
+    drawText(ctx, this.info.review ? '已完成' : '通关', cx, cardY + 82, {
       size: FONT.lg,
       color: theme.textGiven,
       weight: 'bold',
@@ -100,7 +107,13 @@ export class WinModal {
     });
 
     // 用时（大字，font-xl）
-    drawText(ctx, formatTime(this.info.elapsedSeconds), cx, cardY + 150, {
+    // 回看时若旧档没记过用时（dailyTimes 是后加的字段），显示占位符，
+    // 否则会出现「00:00」让人以为自己 0 秒通关。
+    const timeText =
+      this.info.review && this.info.elapsedSeconds <= 0
+        ? '—'
+        : formatTime(this.info.elapsedSeconds);
+    drawText(ctx, timeText, cx, cardY + 150, {
       size: FONT.xl + 8,
       color: theme.textUser,
       weight: 'bold',
@@ -185,6 +198,15 @@ export class WinModal {
     if (!this.info) return [];
     const out: string[] = [];
     const { mode, prevBestSeconds, isNewBest, streak, opponentSeconds, elapsedSeconds } = this.info;
+
+    // 回看模式：只说明这是当天已完成的成绩，不出现「刷新 / 首次」等结算措辞
+    if (this.info.review) {
+      out.push('今天的每日挑战已完成');
+      if (mode === 'DAILY' && streak !== undefined && streak > 0) {
+        out.push(`累计攻克 ${streak} 天每日挑战`);
+      }
+      return out;
+    }
 
     if (mode === 'CHALLENGE' && opponentSeconds !== undefined) {
       const diff = opponentSeconds - elapsedSeconds;
