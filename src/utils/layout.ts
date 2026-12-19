@@ -6,6 +6,7 @@
  */
 
 import type { ScreenInfo } from './platform';
+import { getMenuButtonRect } from './platform';
 
 /** 设计 Token（§2.1 - §2.3） */
 export const SPACING = [4, 8, 12, 16, 24, 32, 48] as const;
@@ -16,11 +17,40 @@ export const TOUCH_MIN = 44;
 /** 固定高度（§2.6） */
 export const HUD_HEIGHT = 56;
 export const TOOLBAR_HEIGHT = 64;
-export const KEYPAD_HEIGHT = 96;
 export const BANNER_HEIGHT = 60;
 export const BANNER_GAP = 40;
 export const BOARD_MARGIN_X = 24;
 export const VERTICAL_PADDING = 32;
+/**
+ * 提示文案条预留高度（两行 68 + 8 间距 + 8 呼吸）。
+ *
+ * 提示条贴在工具栏上方、会盖住棋盘最后一行，所以棋盘下沿要给它留出位置。
+ * 长文案会折成两行（条高 68），预留必须按最坏情况算，否则第二行会压到棋盘。
+ */
+export const HINT_BAR_RESERVE = 84;
+/** 内容区与微信胶囊按钮下沿之间留的空隙 */
+export const CAPSULE_GAP = 8;
+
+/**
+ * 键盘（数字键）—— 按键做成正方形。
+ *
+ * 高度不再写死：边长由屏幕宽度和键数算出来，键盘条高度 = 边长 + 上下留白，
+ * 这样 9×9 的键盘比原来（96）矮很多，多出来的高度让给棋盘。
+ */
+export const KEYPAD_MARGIN_X = 12;
+export const KEYPAD_GAP = 3;
+/** 按键边长上限：4×4 时按宽度算会到 80+，封顶避免变成一块巨砖 */
+export const KEY_SIDE_MAX = 64;
+/** 键盘条上下留白 */
+export const KEYPAD_PADDING = 10;
+/**
+ * 安卓底部导航条 / 手势区最小留白。
+ *
+ * 安卓上 `safeArea.bottom` 经常等于 `windowHeight`（系统没有把它报成安全区），
+ * 于是 `safeBottom = 0`，数字键直接贴到屏幕底边、被导航条压住。
+ * 真机上必须兜底留一段，iOS 的 home indicator 已经由 safeArea 覆盖，不额外加。
+ */
+export const ANDROID_BOTTOM_INSET = 20;
 
 export interface Layout {
   /** 屏幕逻辑尺寸 */
@@ -28,8 +58,17 @@ export interface Layout {
   screenH: number;
   dpr: number;
 
-  /** 安全区顶部偏移（含状态栏） */
+  /**
+   * 安全区顶部偏移。
+   *
+   * 不只算状态栏，还要算微信右上角胶囊按钮（「···」「○」）：
+   * 胶囊由微信绘制、永远在最上层，canvas 盖不住它，
+   * 所以 HUD / 大厅右上角按钮都必须从它下方开始，
+   * 否则就是「设置和排行榜被微信自带的盖住」。
+   */
   safeTop: number;
+  /** 胶囊按钮下沿（取不到时为 0），调试与测试用 */
+  capsuleBottom: number;
   /** 安全区底部偏移（底部指示条） */
   safeBottom: number;
 
@@ -75,41 +114,70 @@ export function computeLayout(
   const n = opts.n ?? 9;
   const { width: screenW, height: screenH, pixelRatio: dpr } = info;
 
-  const safeTop = Math.max(info.safeArea.top, info.statusBarHeight);
-  const safeBottom = Math.max(0, screenH - info.safeArea.bottom);
+  const capsule = getMenuButtonRect();
+  const capsuleBottom = capsule ? Math.ceil(capsule.bottom) : 0;
+  // 胶囊下方再留 8px 呼吸空间，避免按钮紧贴胶囊下沿看起来像被压着
+  const safeTop = Math.max(
+    info.safeArea.top,
+    info.statusBarHeight,
+    capsuleBottom > 0 ? capsuleBottom + CAPSULE_GAP : 0
+  );
+  // 安卓真机：safeArea.bottom 常常等于 windowHeight，系统导航条没被报进来，
+  // 键盘会贴着屏幕底边、被导航条盖住。这里按平台兜底一段留白。
+  const reportedSafeBottom = Math.max(0, screenH - info.safeArea.bottom);
+  const isAndroid = info.platform === 'android';
+  const safeBottom = isAndroid
+    ? Math.max(reportedSafeBottom, ANDROID_BOTTOM_INSET)
+    : reportedSafeBottom;
   const safeHeight = screenH - safeTop - safeBottom;
 
-  // 可用高度
-  let available = safeHeight - HUD_HEIGHT - TOOLBAR_HEIGHT - KEYPAD_HEIGHT - VERTICAL_PADDING;
+  // 键盘边长与键盘条高度（先算，后面算棋盘可用高度要用到）
+  const keypadW = screenW - KEYPAD_MARGIN_X * 2;
+  const keySlotW = (keypadW - KEYPAD_GAP * (n - 1)) / n;
+  const keySide = Math.min(keySlotW, KEY_SIDE_MAX);
+  const keypadH = keySide + KEYPAD_PADDING * 2;
+
+  // 可用高度：底部要为提示条留位；只有真的接了 Banner 广告才额外预留广告条
+  let available = safeHeight - HUD_HEIGHT - TOOLBAR_HEIGHT - keypadH - VERTICAL_PADDING;
+  available -= HINT_BAR_RESERVE;
   if (withBanner) available -= BANNER_HEIGHT + BANNER_GAP;
 
   // 棋盘边长
-  let size = Math.min(screenW - BOARD_MARGIN_X * 2, available * 0.58);
+  //
+  // 原来是 `available * 0.58`，系数过于保守：在 390×844 上棋盘只有 252px
+  // （宽度的 65%），上下留出两百多像素空白，而数独盘面本该是页面主体。
+  // 改成接近吃满可用高度，真正的上限交给「屏幕宽度 - 两侧留白」，
+  // 这样 9×9 的格子从 28px 变成 38px，点选精度和观感都提升。
+  let size = Math.min(screenW - BOARD_MARGIN_X * 2, available * 0.94);
   size = Math.floor(size / 2) * 2; // 取整到偶数，保证格子等分
   size = Math.max(size, 200); // 下限保护
 
   // 垂直居中：棋盘在 HUD 与工具栏之间
   const boardAreaTop = safeTop + HUD_HEIGHT;
-  const boardAreaBottom = screenH - safeBottom - (withBanner ? BANNER_HEIGHT + BANNER_GAP : 0) - KEYPAD_HEIGHT - TOOLBAR_HEIGHT;
+  const boardAreaBottom = screenH - safeBottom - (withBanner ? BANNER_HEIGHT + BANNER_GAP : 0) - keypadH - TOOLBAR_HEIGHT;
   const boardAreaH = boardAreaBottom - boardAreaTop;
-  const boardY = boardAreaTop + Math.max(0, (boardAreaH - size) / 2);
+  let boardY = boardAreaTop + Math.max(0, (boardAreaH - size) / 2);
+  // 提示条位保底：居中后若会压到提示条，就整体上移
+  const boardMaxY = boardAreaBottom - HINT_BAR_RESERVE - size;
+  if (boardY > boardMaxY) boardY = boardMaxY;
 
   const boardX = Math.round((screenW - size) / 2);
 
   // 工具栏紧贴键盘上方
-  const keypadY = screenH - safeBottom - (withBanner ? BANNER_HEIGHT + BANNER_GAP : 0) - KEYPAD_HEIGHT;
+  const keypadY = screenH - safeBottom - (withBanner ? BANNER_HEIGHT + BANNER_GAP : 0) - keypadH;
   const toolbarY = keypadY - TOOLBAR_HEIGHT;
 
-  // 键盘：n 个键一行，等宽居中
-  const keypadW = screenW - BOARD_MARGIN_X * 2;
-  const keyGap = 4;
-  const keyH = KEYPAD_HEIGHT - 16;
-  const keyW = (keypadW - keyGap * (n - 1)) / n;
-  const keypadY2 = keypadY; // 保持上面的计算
-  const keyStartX = (screenW - (keyW * n + keyGap * (n - 1))) / 2;
+  // 键盘：n 个正方形键一行，整行水平居中
+  const keyRowW = keySide * n + KEYPAD_GAP * (n - 1);
+  const keyStartX = (screenW - keyRowW) / 2;
   const keyRects: Array<{ x: number; y: number; w: number; h: number }> = [];
   for (let i = 0; i < n; i++) {
-    keyRects.push({ x: keyStartX + i * (keyW + keyGap), y: keypadY2 + 8, w: keyW, h: keyH });
+    keyRects.push({
+      x: keyStartX + i * (keySide + KEYPAD_GAP),
+      y: keypadY + KEYPAD_PADDING,
+      w: keySide,
+      h: keySide,
+    });
   }
 
   return {
@@ -117,6 +185,7 @@ export function computeLayout(
     screenH,
     dpr,
     safeTop,
+    capsuleBottom,
     safeBottom,
     hud: { x: 0, y: safeTop, w: screenW, h: HUD_HEIGHT },
     board: {
@@ -127,12 +196,12 @@ export function computeLayout(
     },
     toolbar: { x: 0, y: toolbarY, w: screenW, h: TOOLBAR_HEIGHT },
     keypad: {
-      x: BOARD_MARGIN_X,
+      x: KEYPAD_MARGIN_X,
       y: keypadY,
       w: keypadW,
-      h: KEYPAD_HEIGHT,
-      keyW,
-      keyH,
+      h: keypadH,
+      keyW: keySide,
+      keyH: keySide,
     },
     keyRects,
     boardSize: n,
