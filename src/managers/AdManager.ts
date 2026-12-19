@@ -333,3 +333,13 @@ export class AdManager {
 export function toastAdFailed(): void {
   toast('广告暂时不可用，请稍后再试');
 }
+
+/**
+ * 是否真的会挂 Banner 广告。
+ *
+ * 布局会为 Banner 预留底部一条（100px）。广告位 id 没填时这条永远空着，
+ * 白白吃掉棋盘的高度，所以布局必须先问一句「到底有没有 Banner」。
+ */
+export function hasBannerUnit(): boolean {
+  return AD_UNITS.BANNER.length > 0;
+}

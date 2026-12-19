@@ -99,6 +99,36 @@ export function isDevtools(): boolean {
   }
 }
 
+export interface MenuButtonRect {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * 微信右上角胶囊按钮（「···」和「○」）的位置。
+ *
+ * 胶囊由微信自己绘制，永远在最上层，**无法被 canvas 覆盖**。
+ * 所以顶部任何自绘按钮都必须让到它下面，否则会像被"盖住"一样点不到。
+ *
+ * @returns 取不到时返回 null（非微信环境 / 极老基础库）
+ */
+export function getMenuButtonRect(): MenuButtonRect | null {
+  if (!HAS_WX) return null;
+  try {
+    const r = wx.getMenuButtonBoundingClientRect?.();
+    if (!r) return null;
+    // 开发者工具早期版本会返回全 0，视为无效
+    if (!(r.width > 0) || !(r.height > 0)) return null;
+    return r;
+  } catch {
+    return null;
+  }
+}
+
 /** 创建主 Canvas。小游戏首次 createCanvas 即上屏画布。 */
 export function createMainCanvas(): Canvas {
   if (!HAS_WX) {

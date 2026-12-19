@@ -157,6 +157,29 @@ declare namespace WechatMiniprogram {
     canvasToTempFilePath(opts: CanvasToTempFilePathOptions): void;
     /** 拉起分享卡片 */
     shareAppMessage(opts: { title: string; imageUrl?: string; query?: string }): void;
+    /** 显示右上角「···」菜单里的转发入口（不调用则菜单里没有转发） */
+    showShareMenu(opts?: {
+      withShareTicket?: boolean;
+      menus?: Array<'shareAppMessage' | 'shareTimeline'>;
+    }): void;
+    /** 注册右上角菜单转发的自定义内容（不注册则用默认标题） */
+    onShareAppMessage(
+      cb: () => { title?: string; imageUrl?: string; query?: string }
+    ): void;
+    /**
+     * 微信右上角胶囊按钮（「···」和「○」）的位置与尺寸，单位逻辑像素。
+     *
+     * 胶囊浮在页面最上层，任何自绘内容压进去都会被盖住，
+     * 所以顶部布局必须用它算安全起点。
+     */
+    getMenuButtonBoundingClientRect?(): {
+      width: number;
+      height: number;
+      top: number;
+      bottom: number;
+      left: number;
+      right: number;
+    };
 
     onTouchStart(cb: (res: WxTouchEvent) => void): void;
     onTouchMove(cb: (res: WxTouchEvent) => void): void;
