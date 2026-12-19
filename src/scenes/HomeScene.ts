@@ -424,7 +424,21 @@ export class HomeScene extends Scene {
       baseline: 'middle',
     });
     drawIcon(ctx, 'forward', actionX + 78, actionY + 14, 13, onColor(accent));
-    this.hits.push({ kind: 'daily', rect: dailyRect });
+
+    // 热区按锁定状态区分：
+    //   锁定态 → 只有 CTA 可点。整卡可点会让玩家从卡面任意位置一按就被拉进
+    //            入门教学，与「每日挑战」这个标题承诺的动作不符。
+    //   解锁态 → 整卡可点。此时动作就是「去挑战 / 查看成绩」，和标题一致，
+    //            也给主入口留出足够大的点击区域。
+    //
+    // 锁定态视觉仍是 96×28，热区四周各扩 12/8px 到 120×44，
+    // 满足 §2.4「最小热区 44×44」。
+    this.hits.push({
+      kind: 'daily',
+      rect: dailyLocked
+        ? { x: actionX - 12, y: actionY - 8, w: actionW + 24, h: 44 }
+        : dailyRect,
+    });
 
     // ---- 继续游戏卡（有存档才显示）----
     const saved = loadBoard(d);
@@ -602,6 +616,17 @@ export class HomeScene extends Scene {
         this.continueTutorial();
         break;
       case 'start':
+        // 入门教学线：按钮文案是「继续入门教学」，就必须真的续玩。
+        // 原来无条件走 onStartNew → startNew 会挑一道新题并覆盖存档，
+        // 玩家点「继续」反而丢了进行中的盘面；而同一动作在每日卡里
+        // 走的是 continueTutorial（有存档就续玩），两处行为不一致。
+        if (h.difficulty === 'ENTRY') {
+          const entry = this.bank && this.profile ? getEntryProgress(this.bank, this.profile) : null;
+          if (entry && !entry.tutorialDone) {
+            this.continueTutorial();
+            break;
+          }
+        }
         if (h.difficulty) this.payload?.onStartNew(h.difficulty);
         break;
       case 'settings':
@@ -702,5 +727,17 @@ export class HomeScene extends Scene {
   debugTapDaily(): void {
     const hit = this.hits.find((item) => item.kind === 'daily');
     if (hit) this.handle(hit);
+  }
+
+  /** 供冒烟测试：点底部主按钮（走命中测试，验证热区而不只是逻辑） */
+  debugTapStart(): void {
+    const hit = this.hits.find((item) => item.kind === 'start');
+    if (hit) this.handle(hit);
+  }
+
+  /** 供冒烟测试：读取某类热区的实际矩形，验证热区范围 */
+  debugHitRect(kind: HitArea['kind']): { x: number; y: number; w: number; h: number } | null {
+    const hit = this.hits.find((item) => item.kind === kind);
+    return hit ? { ...hit.rect } : null;
   }
 }

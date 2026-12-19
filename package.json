@@ -12,13 +12,15 @@
     "check:storage": "tsx tools/check-storage.ts",
     "check:board": "tsx tools/check-board.ts",
     "smoke": "tsx tools/smoke.ts",
-    "verify": "npm run typecheck && npm run regress && npm run check:explain && npm run check:daily && npm run check:entry && npm run check:rank && npm run check:storage && npm run check:board && npm run smoke && npm run build",
+    "verify": "npm run typecheck && npm run regress && npm run check:explain && npm run check:daily && npm run check:entry && npm run check:rank && npm run check:storage && npm run check:board && npm run check:layout && npm run smoke && npm run build",
     "typecheck": "tsc --noEmit",
     "build": "node tools/build.mjs",
     "build:dev": "node tools/build.mjs --dev",
     "build:device": "node tools/build.mjs --device",
     "watch": "node tools/build.mjs --watch",
-    "perf": "tsx tools/dev/perf.ts"
+    "perf": "tsx tools/dev/perf.ts",
+    "check:layout": "tsx tools/check-layout.ts",
+    "preview": "tsx tools/dev/preview.ts"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",

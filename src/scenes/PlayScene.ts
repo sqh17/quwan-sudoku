@@ -42,6 +42,7 @@ import {
   drawText,
   fillCircle,
   fillRoundRect,
+  wrapText,
 } from '../ui/draw';
 import { drawButton, drawCard, withAlpha } from '../ui/components';
 import { drawIcon } from '../ui/icons';
@@ -54,7 +55,7 @@ import {
 } from '../ui/TutorialGuide';
 import { WinModal, type WinAction, type WinInfo } from '../ui/WinModal';
 import { ReviveModal, type ReviveAction } from '../ui/ReviveModal';
-import { AdManager, toastAdFailed } from '../managers/AdManager';
+import { AdManager, toastAdFailed, hasBannerUnit } from '../managers/AdManager';
 import { ShareManager, type SharePayload } from '../managers/ShareManager';
 import { toast, log, getScreenInfo, isDevtools } from '../utils/platform';
 import {
@@ -88,6 +89,14 @@ export interface PlayPayload {
   opponentSeconds?: number;
   /** true = 从存档恢复 */
   resume: boolean;
+  /**
+   * 回看已完成的每日挑战（只读）。
+   *
+   * 通关时 `clearBoard('DAILY')` 已经删掉存档，再点「查看成绩」只能靠这里
+   * 把盘面按答案填满并直接展示结算，否则会开出一张新的空盘。
+   * 带 seconds 是为了显示当时的用时。
+   */
+  review?: { seconds: number };
   ads: AdManager;
   onExit: (result: 'home') => void;
   onNext: (mode: BoardMode, difficulty: Difficulty) => void;
@@ -99,6 +108,58 @@ type SubState = 'PLAY' | 'PAUSED' | 'REVIVE' | 'WIN';
 const HINT_HIGHLIGHT_MS = 4000;
 /** 通关后延迟多久弹结算（让玩家看到最后一步） */
 const WIN_DELAY_MS = 500;
+
+/**
+ * 提示文案条：贴在工具栏上方，避免遮挡棋盘。
+ * 抽成模块级函数，方便预览工具用同一份绘制代码检查长文案折行效果。
+ */
+export function renderHintBar(
+  ctx: CanvasRenderingContext2D,
+  layout: ReturnType<typeof computeLayout>,
+  theme: ReturnType<typeof getTheme>,
+  step: HintStep
+): void {
+  const { screenW } = layout;
+  const textSize = FONT.sm - 1; // 13px：一行约 22 个汉字
+  const textMaxW = screenW - 32 - 60;
+  const lines = wrapText(ctx, step.explanation, textSize, textMaxW, 2);
+  const lineH = 18;
+  // 条高随行数增长：1 行 52，2 行 68。布局里 HINT_BAR_RESERVE 按 2 行预留。
+  const barH = Math.max(52, lines.length * lineH + 32);
+  const barW = screenW - 32;
+  const barX = 16;
+  const barY = layout.toolbar.y - barH - 8;
+
+  drawCard(ctx, { x: barX, y: barY, w: barW, h: barH }, theme, { radius: 10 });
+  const badgeH = 24;
+  fillRoundRect(
+    ctx,
+    barX + 10,
+    barY + (barH - badgeH) / 2,
+    28,
+    badgeH,
+    7,
+    withAlpha(theme.textUser, 0.13)
+  );
+
+  drawText(ctx, `L${step.level}`, barX + 24, barY + barH / 2, {
+    size: FONT.xs,
+    color: theme.textUser,
+    weight: 'bold',
+    align: 'center',
+    baseline: 'middle',
+  });
+
+  // 文案真正折行，不再用 maxWidth 横向压缩（那样长句会挤成一团）
+  const firstLineY = barY + barH / 2 - ((lines.length - 1) * lineH) / 2;
+  lines.forEach((line, i) => {
+    drawText(ctx, line, barX + 48, firstLineY + i * lineH, {
+      size: textSize,
+      color: theme.textGiven,
+      baseline: 'middle',
+    });
+  });
+}
 
 export class PlayScene extends Scene {
   private payload: PlayPayload | null = null;
@@ -187,11 +248,40 @@ export class PlayScene extends Scene {
     this.hintUntil = 0;
 
     // 按盘面阶数重算布局（4/6 阶键盘键数不同）
+    // withBanner 跟着广告位配置走：没接 Banner 就不预留底部广告条，棋盘能大一圈
     const info = getScreenInfo();
-    this.ctx.layout = computeLayout(info, { n: p.level.size });
+    this.ctx.layout = computeLayout(info, { n: p.level.size, withBanner: hasBannerUnit() });
 
     // 每局新建文案生成器（§7.3：同局内不重复，跨局仍有随机性）
     setExplainer(makeExplainer({ avoidLast: true }));
+
+    // ---- 回看已完成的每日挑战（只读，不结算、不重复记账）----
+    // 通关时存档已被 clearBoard 删掉，这里直接把答案铺满盘面，
+    // 再弹出当时成绩，避免「查看成绩」开出一张新的空盘。
+    if (p.review) {
+      const solution = p.level.solution.split('').map(Number);
+      this.board.restore({
+        currentGrid: solution,
+        notesGrid: Array.from({ length: solution.length }, () => []),
+        heartsLeft: 0,
+      });
+      this.timer.restore(p.review.seconds);
+      this.timer.pause();
+      this.subState = 'WIN';
+      this.winInfo = {
+        mode: 'DAILY',
+        difficultyLabel: this.difficultyLabel(p),
+        elapsedSeconds: p.review.seconds,
+        prevBestSeconds: 0,
+        isNewBest: false,
+        streak: p.dateStr ? currentStreak(loadDailyRecords(), p.dateStr) : undefined,
+        isFirstClear: false,
+        review: true,
+      };
+      this.winModal.show(this.winInfo);
+      this.ctx.markDirty();
+      return;
+    }
 
     if (p.resume) {
       const snap = loadBoard(p.mode);
@@ -407,31 +497,7 @@ export class PlayScene extends Scene {
     theme: ReturnType<typeof getTheme>,
     step: HintStep
   ): void {
-    const { screenW } = layout;
-    const barH = 52;
-    const barW = screenW - 32;
-    const barX = 16;
-    const barY = layout.toolbar.y - barH - 8;
-
-    drawCard(ctx, { x: barX, y: barY, w: barW, h: barH }, theme, { radius: 10 });
-    fillRoundRect(ctx, barX + 10, barY + 14, 28, 24, 7, withAlpha(theme.textUser, 0.13));
-
-    // 等级标签
-    drawText(ctx, `L${step.level}`, barX + 24, barY + barH / 2, {
-      size: FONT.xs,
-      color: theme.textUser,
-      weight: 'bold',
-      align: 'center',
-      baseline: 'middle',
-    });
-
-    // 文案：最多两行，超出按 maxWidth 压缩
-    drawText(ctx, step.explanation, barX + 48, barY + barH / 2, {
-      size: FONT.sm,
-      color: theme.textGiven,
-      baseline: 'middle',
-      maxWidth: barW - 60,
-    });
+    renderHintBar(ctx, layout, theme, step);
   }
 
   /**
@@ -949,8 +1015,10 @@ export class PlayScene extends Scene {
     // 每日挑战：记录日期 + 连续天数
     if (isDaily && p.dateStr) {
       const rec = loadDailyRecords();
-      const r = recordDailyCompletion(p.dateStr, rec);
-      if (r.ok && r.isNew) saveDailyRecords(r.records);
+      const r = recordDailyCompletion(p.dateStr, rec, elapsed);
+      // 不只是 isNew 才落盘：同日重玩刷新了更快用时也要保存，
+      // 否则「查看成绩」永远显示第一次的成绩。
+      if (r.ok) saveDailyRecords(r.records);
       if (!r.ok) toast('仅支持挑战今日题目');
       streak = currentStreak(r.records, p.dateStr);
     }
@@ -1250,13 +1318,22 @@ export class PlayScene extends Scene {
   // ==========================================================================
   // 调试信息（供 perf 工具使用）
   // ==========================================================================
-  debugState(): { selected: number; hearts: number; elapsed: number; subState: SubState } | null {
+  debugState(): {
+    selected: number;
+    hearts: number;
+    elapsed: number;
+    subState: SubState;
+    full: boolean;
+    solved: boolean;
+  } | null {
     if (!this.board) return null;
     return {
       selected: this.selected,
       hearts: this.board.hearts,
       elapsed: this.timer.seconds(),
       subState: this.subState,
+      full: this.board.isFull,
+      solved: this.board.isSolved,
     };
   }
 

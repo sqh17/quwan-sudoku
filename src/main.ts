@@ -23,6 +23,7 @@ import {
   clearBoard,
   countCleared,
   loadBoard,
+  loadDailyRecords,
   loadProfile,
   saveBoard,
   saveProfile,
@@ -31,6 +32,7 @@ import {
 import { getDailyLevel } from './core/DailyMapper';
 import { AdManager, toastAdFailed } from './managers/AdManager';
 import { AudioHaptic } from './managers/AudioHaptic';
+import { setupShareMenu } from './managers/ShareManager';
 import { computeLayout, BANNER_GAP } from './utils/layout';
 import {
   getScreenInfo,
@@ -95,6 +97,9 @@ class Game {
     this.audio.sync(loadProfile());
 
     this.ads.init();
+    // 开启右上角「···」菜单的转发入口。
+    // 不调用时菜单里没有「转发」这一项，玩家会以为「分享没法用」。
+    setupShareMenu();
     this.ensureScenes();
 
     this.loop.start();
@@ -280,6 +285,21 @@ class Game {
       return;
     }
 
+    // 今天已经完成过 → 回看已完成盘面与成绩。
+    // 通关时 clearBoard('DAILY') 已删存档，若照常进对局会开出一张新的空盘，
+    // 玩家会以为「查看成绩」把进度弄丢了。
+    const rec = loadDailyRecords();
+    if (rec.completedDates.includes(dateStr)) {
+      this.enterPlay({
+        mode: 'DAILY',
+        level: sel.level,
+        resume: false,
+        dateStr,
+        review: { seconds: rec.dailyTimes[dateStr] ?? 0 },
+      });
+      return;
+    }
+
     // 有今日存档则恢复（§6.2：dateStr 不等则丢弃）
     const snap = loadBoard('DAILY');
     const canResume = !!snap && snap.dateStr === dateStr && snap.levelId === sel.level.id;
@@ -322,8 +342,9 @@ class Game {
     resume: boolean;
     dateStr?: string;
     opponentSeconds?: number;
+    review?: { seconds: number };
   }): void {
-    const { mode, level, resume, dateStr, opponentSeconds } = opts;
+    const { mode, level, resume, dateStr, opponentSeconds, review } = opts;
 
     // 按盘面阶数重算布局（4/6 阶键盘键数不同，棋盘格子也不同）
     const info = getScreenInfo();
@@ -337,6 +358,7 @@ class Game {
       dateStr,
       opponentSeconds,
       resume,
+      review,
       ads: this.ads,
       onExit: () => {
         this.gotoHome();

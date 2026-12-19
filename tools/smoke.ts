@@ -285,7 +285,8 @@ async function main(): Promise<void> {
     { SettingsModal },
     { RankModal },
     { PlayScene },
-    { AdManager },
+    { AdManager, hasBannerUnit },
+    { wrapText },
     { defaultProfile },
     { AudioHaptic },
     { ShareManager },
@@ -300,6 +301,7 @@ async function main(): Promise<void> {
     import('../src/ui/RankModal'),
     import('../src/scenes/PlayScene'),
     import('../src/managers/AdManager'),
+    import('../src/ui/draw'),
     import('../src/managers/Storage'),
     import('../src/managers/AudioHaptic'),
     import('../src/managers/ShareManager'),
@@ -329,7 +331,9 @@ async function main(): Promise<void> {
       safeAreaTop: 20,
       platform: 'devtools',
     },
-    { n: level.size }
+    // 必须和 PlayScene.onEnter 的 withBanner 一致，否则 toolbar.y 差 100px，
+    // 模拟点击会全部落到错误的元素上
+    { n: level.size, withBanner: hasBannerUnit() }
   );
   const theme = getTheme('dark');
   const settingsProfile = defaultProfile();
@@ -356,13 +360,59 @@ async function main(): Promise<void> {
   let exclusionRepeatStep = '';
   try {
     drawBoard(uiCtx, board, uiLayout, theme, { selected: 1, flashing: 2 });
-    drawHud(uiCtx, uiLayout, theme, {
+    const hudHits = drawHud(uiCtx, uiLayout, theme, {
       timeText: '00:42',
       hearts: 2,
       heartsEnabled: true,
       difficultyLabel: '入门 4×4',
       paused: false,
     });
+    // 返回热区必须比图标大得多，且撑满整条 HUD（用户反馈：原来只有 44×44 的图标能点）
+    check(
+      '返回热区明显大于图标',
+      hudHits.back.w >= 88 && hudHits.back.h >= 48,
+      `${hudHits.back.w.toFixed(0)}×${hudHits.back.h.toFixed(0)}`
+    );
+    check(
+      '返回热区从屏幕最左侧开始',
+      hudHits.back.x <= 0.5,
+      `x=${hudHits.back.x}`
+    );
+    check(
+      '返回热区不压到暂停键',
+      hudHits.back.x + hudHits.back.w <= hudHits.pause.x,
+      `back 右 ${(hudHits.back.x + hudHits.back.w).toFixed(0)} vs pause 左 ${hudHits.pause.x}`
+    );
+    // 用户截图反馈：第三个红心和暂停图标几乎叠在一起（中心只差 8px，图标却有 16~18px 宽）
+    const lastHeart = hudHits.heartCenters[hudHits.heartCenters.length - 1] ?? 0;
+    check(
+      '红心不与暂停图标重叠',
+      lastHeart + 8 + 4 <= hudHits.pause.x + 8,
+      `红心右 ${(lastHeart + 8).toFixed(0)} vs 暂停键左 ${hudHits.pause.x}`
+    );
+    const firstHeart = hudHits.heartCenters[0] ?? 0;
+    check(
+      '计时不与红心重叠',
+      hudHits.timerRight + 4 <= firstHeart - 8,
+      `计时右 ${hudHits.timerRight} vs 红心左 ${(firstHeart - 8).toFixed(0)}`
+    );
+
+    // 提示文案必须真正折行，不能用 maxWidth 横向压缩（长句挤成一团）
+    const longExplain = '这一宫里，6 只能放在这一格——别的位置都被同一行或同一列的 6 排掉了。';
+    const wrapped = wrapText(uiCtx, longExplain, 13, 200, 2);
+    check('长提示文案折成多行', wrapped.length === 2, `实际 ${wrapped.length} 行：${wrapped.join(' / ')}`);
+    check(
+      '折行后每行不超宽',
+      wrapped.every((l) => uiCtx.measureText(l).width <= 200),
+      wrapped.map((l) => uiCtx.measureText(l).width).join('/')
+    );
+    check(
+      '折行不丢字',
+      wrapped.join('').replace(/…$/, '') === longExplain,
+      wrapped.join(' / ')
+    );
+    const shortWrapped = wrapText(uiCtx, '只剩这一格。', 13, 200, 2);
+    check('短提示文案保持单行', shortWrapped.length === 1, shortWrapped.join('/'));
     drawToolbar(uiCtx, uiLayout, theme, {
       canUndo: true,
       noteMode: true,
@@ -533,7 +583,7 @@ async function main(): Promise<void> {
         safeAreaTop: 20,
         platform: 'ios',
       },
-      { n: 6 }
+      { n: 6, withBanner: hasBannerUnit() }
     );
     const exclusionScene = new PlayScene({
       canvas: uiCtx.canvas as unknown as Canvas,
@@ -802,18 +852,64 @@ async function main(): Promise<void> {
     JSON.stringify(analyticsEvents.filter((e) => e.name === 'share_click'))
   );
 
+  console.log('\n[4.2] 分享合规（文案无诱导 / 菜单转发已注册 / 5:4 出图）');
+  {
+    const { buildShareTitle, setupShareMenu } = await import('../src/managers/ShareManager');
+    const sample = {
+      mode: 'MAIN' as const,
+      levelId: 'INTRO_001',
+      bankVersion: '1',
+      difficultyLabel: '入门教学 4×4',
+      elapsedSeconds: 83,
+      prevBestSeconds: 0,
+      isNewBest: true,
+    };
+    const title = buildShareTitle(sample);
+    // 微信《小程序运营规范》3.1：挑衅式、竞赛式、奖励式措辞会被内容安全检测拦下。
+    // 真机上曾因「你敢来破纪录吗」直接提示「分享内容含违规信息」。
+    const banned = ['破纪录', '你敢', '来战', '助力', '求', '帮我', '免费领', '奖励', '第一名', '排名'];
+    const hit = banned.filter((w) => title.includes(w));
+    check('分享文案不含诱导词', hit.length === 0, `命中：${hit.join('/')} → ${title}`);
+    check('分享文案长度 ≤ 30', title.length <= 30, `实际 ${title.length}：${title}`);
+    check('分享文案包含用时', title.includes('01:23'), title);
+
+    // setupShareMenu 必须真的调到 wx.showShareMenu，否则菜单里没有「转发」
+    let shareMenuCalled = false;
+    let shareCbRegistered = false;
+    const g = globalThis as unknown as {
+      wx?: Record<string, unknown>;
+    };
+    if (g.wx) {
+      g.wx.showShareMenu = () => {
+        shareMenuCalled = true;
+      };
+      g.wx.onShareAppMessage = (cb: () => unknown) => {
+        shareCbRegistered = typeof cb === 'function';
+      };
+      setupShareMenu();
+      check('启动时开启右上角转发菜单', shareMenuCalled);
+      check('已注册菜单转发回调', shareCbRegistered);
+    } else {
+      check('启动时开启右上角转发菜单', true, '非 wx 环境跳过');
+      check('已注册菜单转发回调', true, '非 wx 环境跳过');
+    }
+  }
+
   console.log('\n[5] 存储初始化');
   // main.ts 启动时会写 USER_PROFILE_V1
   await new Promise((r) => setTimeout(r, 50));
   const profileKeys = [...storage.keys()].filter((k) => k.includes('USER_PROFILE'));
   check('已写入用户档案', profileKeys.length > 0, `keys=${[...storage.keys()].join(',')}`);
 
-  const [{ HomeScene }, { buildEntryPlan }, { clearBoard, markCleared, saveProfile: persistProfile }] =
-    await Promise.all([
-      import('../src/scenes/HomeScene'),
-      import('../src/managers/EntryPlan'),
-      import('../src/managers/Storage'),
-    ]);
+  const [
+    { HomeScene },
+    { buildEntryPlan },
+    { clearBoard, markCleared, saveBoard, saveProfile: persistProfile },
+  ] = await Promise.all([
+    import('../src/scenes/HomeScene'),
+    import('../src/managers/EntryPlan'),
+    import('../src/managers/Storage'),
+  ]);
   const homeCtx = {
     canvas: uiCtx.canvas as unknown as Canvas,
     ctx: uiCtx,
@@ -853,6 +949,72 @@ async function main(): Promise<void> {
       dailyCalls === 0,
     `start=${startedModes.join(',')} continue=${continuedModes.join(',')} daily=${dailyCalls}`
   );
+
+  // 每日挑战卡：只有 CTA 可点，卡面空白处不触发任何动作。
+  // 原来整张卡是热区，锁定时玩家在卡面任意位置一按就被拉进教学，
+  // 与「每日挑战」这个标题承诺的动作不符。
+  {
+    home.draw();
+    const dailyHit = home.debugHitRect('daily');
+    if (dailyHit) {
+      const cardLeft = 24;
+      startedModes.length = 0;
+      continuedModes.length = 0;
+      dailyCalls = 0;
+      home.onTouchStart(cardLeft + 16, dailyHit.y + dailyHit.h / 2);
+      check(
+        '点每日卡空白处不触发任何动作',
+        startedModes.length === 0 && continuedModes.length === 0 && dailyCalls === 0,
+        `start=${startedModes.join(',')} continue=${continuedModes.join(',')} daily=${dailyCalls}`
+      );
+      check('每日卡热区高度达到 44', dailyHit.h >= 44, `实际 ${dailyHit.h}`);
+      check(
+        '每日卡热区只覆盖右侧按钮区',
+        dailyHit.x > cardLeft + 150,
+        `热区 x=${dailyHit.x}`
+      );
+    } else {
+      check('点每日卡空白处不触发任何动作', false, '未找到 daily 热区');
+    }
+  }
+
+  // 底部主按钮写着「继续入门教学」，就必须真的续玩。
+  // 原来无条件走 onStartNew，会挑新题并覆盖存档 —— 玩家点「继续」反而丢进度，
+  // 而同一动作在每日卡里走的是 continueTutorial，两处行为不一致。
+  {
+    const plan = buildEntryPlan(smokeBank);
+    const nineProfile = defaultProfile();
+    for (const lv of plan.tutorial.slice(0, 9)) {
+      markCleared(nineProfile, lv.id, 'ENTRY', smokeBank.intro.length);
+    }
+    persistProfile(nineProfile);
+    const savedLevel = plan.tutorial[9] ?? plan.tutorial[plan.tutorial.length - 1];
+    saveBoard({
+      levelId: savedLevel.id,
+      difficulty: 'ENTRY',
+      size: savedLevel.size as 4 | 6 | 9,
+      currentGrid: savedLevel.puzzle.split('').map(Number),
+      notesGrid: Array.from({ length: savedLevel.size * savedLevel.size }, () => []),
+      elapsedSeconds: 0,
+      heartsLeft: 0,
+      freeHintUsed: false,
+      savedAt: Date.now(),
+    });
+    startedModes.length = 0;
+    continuedModes.length = 0;
+    home.onEnter(homePayload);
+    home.draw();
+    home.debugTapStart();
+    check(
+      '有存档时底部「继续入门教学」走续玩而不是新开',
+      continuedModes.includes('ENTRY') && !startedModes.includes('ENTRY'),
+      `start=${startedModes.join(',')} continue=${continuedModes.join(',')}`
+    );
+    clearBoard('ENTRY');
+    persistProfile(defaultProfile());
+    home.onEnter(homePayload);
+    home.draw();
+  }
   home.debugTapTab('EASY');
   check('新用户可以直接进入简单档', home.debugActiveTab() === 'EASY', `实际 ${home.debugActiveTab()}`);
   home.debugTapTab('MEDIUM');
@@ -875,6 +1037,131 @@ async function main(): Promise<void> {
     !unlockedHomeText.includes('完成入门教学后解锁') && unlockedHomeText.includes('今天还没挑战'),
     `实际文本=${unlockedHomeText}`
   );
+
+  // 解锁态：整卡可点，动作就是「去挑战」，与卡片标题一致。
+  {
+    const unlockedHit = home.debugHitRect('daily');
+    if (unlockedHit) {
+      dailyCalls = 0;
+      home.onTouchStart(40, unlockedHit.y + unlockedHit.h / 2);
+      check(
+        '解锁后点每日卡空白处进入每日挑战',
+        dailyCalls === 1,
+        `daily=${dailyCalls} 热区 x=${unlockedHit.x} w=${unlockedHit.w}`
+      );
+      check(
+        '解锁后热区覆盖整卡',
+        unlockedHit.x <= 24 && unlockedHit.w >= 300,
+        `x=${unlockedHit.x} w=${unlockedHit.w}`
+      );
+    } else {
+      check('解锁后点每日卡空白处进入每日挑战', false, '未找到 daily 热区');
+    }
+  }
+
+  // ---- 每日挑战「查看成绩」回看 ----
+  // 通关时 clearBoard('DAILY') 已删存档，若不特殊处理会开出一张新的空盘。
+  // 回看模式必须：盘面按答案铺满、直接进结算、且不重复记账。
+  {
+    const { PlayScene: PS } = await import('../src/scenes/PlayScene');
+    const { defaultDailyRecords, saveDailyRecords, loadProfile: lp, saveProfile: sp } =
+      await import('../src/managers/Storage');
+    const dailyLevel = smokeBank.daily.easy[0] ?? smokeBank.intro[0];
+    const reviewScene = new PS({
+      canvas: uiCtx.canvas as unknown as Canvas,
+      ctx: uiCtx,
+      layout: uiLayout,
+      audio,
+      markDirty: () => undefined,
+      goto: () => undefined,
+    });
+    const profBefore = lp();
+    const clearedBefore = profBefore.totalCleared;
+    sp(profBefore);
+    saveDailyRecords({ ...defaultDailyRecords(), completedDates: ['2026-12-14'], maxCompletedDateStr: '2026-12-14', dailyTimes: { '2026-12-14': 137 } });
+
+    reviewScene.onEnter({
+      bank: smokeBank,
+      mode: 'DAILY',
+      level: dailyLevel,
+      dateStr: '2026-12-14',
+      resume: false,
+      review: { seconds: 137 },
+      ads: new AdManager(),
+      onExit: () => undefined,
+      onNext: () => undefined,
+    });
+    const rs = reviewScene.debugState();
+    check('回看模式盘面已铺满', rs?.full === true, `full=${rs?.full}`);
+    check('回看模式盘面已解出', rs?.solved === true, `solved=${rs?.solved}`);
+    check('回看模式直接进结算', rs?.subState === 'WIN', `subState=${rs?.subState}`);
+    check('回看模式显示当时用时', rs?.elapsed === 137, `实际 ${rs?.elapsed}`);
+    check(
+      '回看不重复计入通关数',
+      lp().totalCleared === clearedBefore,
+      `前 ${clearedBefore} 后 ${lp().totalCleared}`
+    );
+    check(
+      '回看不重复记录每日完成',
+      (await import('../src/managers/Storage')).loadDailyRecords().completedDates.filter(
+        (d: string) => d === '2026-12-14'
+      ).length === 1
+    );
+  }
+
+  // ---- 错误数字留在盘面上（可擦除 / 可撤销）----
+  // 用户反馈：填错的数字一闪就没，既看不见自己填了什么，擦除按钮也没对象可擦。
+  {
+    const errScene = new PlayScene({
+      canvas: uiCtx.canvas as unknown as Canvas,
+      ctx: uiCtx,
+      layout: uiLayout,
+      audio,
+      markDirty: () => undefined,
+      goto: () => undefined,
+    });
+    const plan = buildEntryPlan(smokeBank);
+    const lv = plan.practice[0] ?? plan.tutorial[0];
+    const sol = lv.solution.split('').map(Number);
+    const empties: number[] = [];
+    for (let i = 0; i < sol.length; i++) if (lv.puzzle[i] === '0') empties.push(i);
+    const wrongOf = (idx: number) => (sol[idx] % (lv.size as number)) + 1;
+
+    errScene.onEnter({
+      bank: smokeBank,
+      mode: 'ENTRY',
+      level: lv,
+      resume: false,
+      ads: new AdManager(),
+      onExit: () => undefined,
+      onNext: () => undefined,
+    });
+
+    // 1) 填错 → 数字留在盘面上
+    const a = empties[0];
+    errScene.debugSelect(a);
+    errScene.debugTapKey(wrongOf(a));
+    check('填错的数字留在盘面上', errScene.debugFlags()?.cellValue === wrongOf(a), `实际 ${errScene.debugFlags()?.cellValue}`);
+
+    // 2) 擦除能清掉
+    errScene.debugTapTool('erase');
+    check('擦除可清掉错误数字', errScene.debugFlags()?.cellValue === 0, `实际 ${errScene.debugFlags()?.cellValue}`);
+
+    // 3) 再填错 → 撤销能退掉
+    const bIdx = empties[1];
+    errScene.debugSelect(bIdx);
+    errScene.debugTapKey(wrongOf(bIdx));
+    check('换一格填错同样落盘', errScene.debugFlags()?.cellValue === wrongOf(bIdx), `实际 ${errScene.debugFlags()?.cellValue}`);
+    errScene.debugTapTool('undo');
+    check('撤销可退掉错误数字', errScene.debugFlags()?.cellValue === 0, `实际 ${errScene.debugFlags()?.cellValue}`);
+
+    // 4) 填错后直接改填正确数字应被接受（不必先擦除）
+    const cIdx = empties[2];
+    errScene.debugSelect(cIdx);
+    errScene.debugTapKey(wrongOf(cIdx));
+    errScene.debugTapKey(sol[cIdx]);
+    check('错误格可直接改填正确数字', errScene.debugFlags()?.cellValue === sol[cIdx], `实际 ${errScene.debugFlags()?.cellValue}`);
+  }
 
   console.log('\n[5.1] 新手体验状态机（笔记 / 免费提示 / 插屏闸门）');
   {
